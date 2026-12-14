@@ -218,7 +218,8 @@ struct ExternalImageDropReceiver: UIViewRepresentable {
         }
 
         func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
-            let location = session.location(in: interaction.view)
+            guard let view = interaction.view else { return }
+            let location = session.location(in: view)
             session.loadObjects(ofClass: UIImage.self) { items in
                 let images = items.compactMap { $0 as? UIImage }
                 guard !images.isEmpty else { return }
