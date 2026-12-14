@@ -1,4 +1,4 @@
-// Main RefStage PWA Controller
+// Main RefStage PWA Controller (v2)
 import {
   uid,
   createEmptyBoard,
@@ -12,6 +12,7 @@ import {
 import {
   luminancePercent,
   extractPaletteFromDataURLs,
+  analyzeColorProportionsFromDataURLs,
   downloadProcreateSwatches,
   renderPaletteStripDataURL,
   computeHarmonies
@@ -22,6 +23,7 @@ import {
   MAX_BLOCKS,
   createFantasyCastlePreset,
   createEmptyPerspectivePreset,
+  normalizePerspectiveState,
   createDefaultPoseState,
   getJointDescriptors,
   PerspectiveViewport3D,
@@ -35,10 +37,12 @@ import {
 } from './onlineRef.js';
 import { CroquisController } from './croquis.js';
 
-// Register Service Worker for offline PWA support
+// Register & auto-update Service Worker
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
   });
 }
 
@@ -54,11 +58,15 @@ const state = {
   perspectiveState: createFantasyCastlePreset(),
   selectedBlockId: null,
   perspectiveSection: 'blocks',
+  gizmoMode: 'translate', // 'translate' | 'scale' | 'rotate' | 'none'
   poseState: createDefaultPoseState('fullBody'),
   selectedJointId: 'lShoulder',
   poseLightMode: false,
-  paletteSection: 'palettes',
+  paletteSection: 'palettes', // 'palettes' | 'proportion' | 'harmony'
   extractCount: 8,
+  proportionData: [],
+  proportionClusterCount: 6,
+  showSheetImagePicker: false,
   onlineQuery: '',
   onlineResults: [],
   onlineLoading: false
@@ -91,12 +99,13 @@ function scheduleBoardSave(rerender = false) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveBoard(board).catch(() => {});
-  }, 300);
+  }, 280);
 }
 
 // --- Initialize Sketch & Canvas Controllers ---
 const sketchEngine = new SketchEngine(document.getElementById('sketch-layer'), () => {
   const board = getActiveBoard();
+  canvasCtrl?.updateEmptyHint();
   if (board) saveSketchDataURL(board.id, sketchEngine.exportDataURL()).catch(() => {});
 });
 
@@ -107,8 +116,8 @@ const canvasCtrl = new InfiniteCanvasController({
   imagesLayer: document.getElementById('images-layer'),
   notesLayer: document.getElementById('notes-layer'),
   drawCaptureLayer: document.getElementById('draw-capture-layer'),
-  rulerSvg: document.getElementById('ruler-overlay'),
-  rulerHud: document.getElementById('ruler-hud'),
+  measureSvg: document.getElementById('measure-overlay'),
+  measureHud: document.getElementById('measure-hud'),
   loupeEl: document.getElementById('eyedropper-loupe'),
   emptyHintEl: document.getElementById('empty-hint'),
   sketch: sketchEngine,
@@ -116,9 +125,11 @@ const canvasCtrl = new InfiniteCanvasController({
   getToolMode: () => state.toolMode,
   getMultiSelect: () => state.multiSelect,
   getSelectedIds: () => state.selectedIds,
-  onSelectionChange: (newSet) => {
+  onSelectionChange: (newSet, skipFullRender = false) => {
     state.selectedIds = newSet;
-    canvasCtrl.renderAll();
+    if (!skipFullRender) {
+      canvasCtrl.renderAll();
+    }
     updateContextBars();
   },
   onBoardMutated: (rerender) => scheduleBoardSave(rerender),
@@ -141,11 +152,14 @@ const canvasCtrl = new InfiniteCanvasController({
   onEditLinked3D: (item, linked) => {
     state.editing3DItemId = item.id;
     if (linked.type === 'perspective') {
-      state.perspectiveState = JSON.parse(JSON.stringify(linked.state));
+      state.perspectiveState = normalizePerspectiveState(JSON.parse(JSON.stringify(linked.state)));
       state.selectedBlockId = state.perspectiveState.blocks[0]?.id || null;
       openAuxSheet('perspective');
     } else {
-      state.poseState = JSON.parse(JSON.stringify(linked.state));
+      state.poseState = {
+        ...createDefaultPoseState(linked.state?.modelKind || 'fullBody'),
+        ...JSON.parse(JSON.stringify(linked.state))
+      };
       openAuxSheet('pose');
     }
   },
@@ -154,7 +168,7 @@ const canvasCtrl = new InfiniteCanvasController({
   }
 });
 
-// --- Board Switching & Popovers ---
+// --- Board Save / Load / Backup / Delete Management & Popovers ---
 
 function closeAllPopovers() {
   document.getElementById('popover-backdrop').classList.add('hidden');
@@ -174,7 +188,9 @@ document.getElementById('popover-backdrop').onclick = closeAllPopovers;
 async function switchToBoard(boardId) {
   state.activeBoardId = boardId;
   state.selectedIds = new Set();
+  state.proportionData = [];
   canvasCtrl.clearFilterCache();
+  canvasCtrl.restoreCanvasLift();
   const board = getActiveBoard();
   if (!board) return;
 
@@ -192,56 +208,193 @@ document.getElementById('btn-board-menu').onclick = () => {
 
   const lbl = document.createElement('div');
   lbl.className = 'pop-label';
-  lbl.textContent = '레퍼런스 보드';
+  lbl.textContent = '저장된 캔버스 목록 (터치하여 불러오기)';
   pop.appendChild(lbl);
 
   for (const b of state.boards) {
     const btn = document.createElement('button');
     btn.className = 'pop-item';
-    btn.innerHTML = `<span>${escapeHtml(b.name)}</span><span>${b.id === state.activeBoardId ? '선택됨' : ''}</span>`;
+    const countTxt = `${b.items?.length || 0}장`;
+    btn.innerHTML = `<span>${escapeHtml(b.name)}</span><span class="panel-sub">${b.id === state.activeBoardId ? '현재' : countTxt}</span>`;
     btn.onclick = () => {
       closeAllPopovers();
       switchToBoard(b.id);
+      showToast(`"${b.name}" 불러옴`);
     };
     pop.appendChild(btn);
   }
 
-  const sep = document.createElement('div');
-  sep.className = 'pop-sep';
-  pop.appendChild(sep);
+  const addSep = () => {
+    const sep = document.createElement('div');
+    sep.className = 'pop-sep';
+    pop.appendChild(sep);
+  };
 
+  addSep();
+
+  // 1. New Canvas
   const newBtn = document.createElement('button');
   newBtn.className = 'pop-item';
-  newBtn.textContent = '+ 새 보드 만들기';
+  newBtn.textContent = '+ 새 빈 캔버스 만들기';
   newBtn.onclick = async () => {
     closeAllPopovers();
-    const name = prompt('새 보드 이름을 입력하세요:', `보드 ${state.boards.length + 1}`);
+    const name = prompt('새 캔버스 이름을 입력하세요:', `캔버스 ${state.boards.length + 1}`);
     if (!name || !name.trim()) return;
     const b = createEmptyBoard(name.trim());
     state.boards.unshift(b);
     await saveBoard(b);
     await switchToBoard(b.id);
-    showToast(`"${b.name}" 보드를 생성했습니다.`);
+    showToast(`"${b.name}" 생성됨`);
   };
   pop.appendChild(newBtn);
 
-  if (state.boards.length > 1) {
-    const delBtn = document.createElement('button');
-    delBtn.className = 'pop-item danger';
-    delBtn.textContent = '현재 보드 삭제';
-    delBtn.onclick = async () => {
-      closeAllPopovers();
-      const cur = getActiveBoard();
-      if (!cur || !confirm(`"${cur.name}" 보드를 삭제할까요?`)) return;
-      state.boards = state.boards.filter((x) => x.id !== cur.id);
-      await deleteBoardFromDB(cur.id);
-      await switchToBoard(state.boards[0].id);
-      showToast('보드를 삭제했습니다.');
-    };
-    pop.appendChild(delBtn);
-  }
+  // 2. Duplicate / Save As Current Canvas
+  const dupBtn = document.createElement('button');
+  dupBtn.className = 'pop-item';
+  dupBtn.textContent = '현재 캔버스 사본 저장';
+  dupBtn.onclick = async () => {
+    closeAllPopovers();
+    const cur = getActiveBoard();
+    if (!cur) return;
+    const name = prompt('저장할 캔버스 사본 이름:', `${cur.name} 사본`);
+    if (!name || !name.trim()) return;
+    const clone = JSON.parse(JSON.stringify(cur));
+    clone.id = uid();
+    clone.name = name.trim();
+    clone.createdAt = Date.now();
+    clone.updatedAt = Date.now();
+    state.boards.unshift(clone);
+    await saveBoard(clone);
+    if (sketchEngine.hasInk) {
+      await saveSketchDataURL(clone.id, sketchEngine.exportDataURL());
+    }
+    await switchToBoard(clone.id);
+    showToast(`"${clone.name}" 저장 완료`);
+  };
+  pop.appendChild(dupBtn);
+
+  // 3. Rename Current Canvas
+  const renBtn = document.createElement('button');
+  renBtn.className = 'pop-item';
+  renBtn.textContent = '캔버스 이름 변경';
+  renBtn.onclick = async () => {
+    closeAllPopovers();
+    const cur = getActiveBoard();
+    if (!cur) return;
+    const name = prompt('새 이름:', cur.name);
+    if (!name || !name.trim()) return;
+    cur.name = name.trim();
+    document.getElementById('active-board-name').textContent = cur.name;
+    await saveBoard(cur);
+    showToast('이름을 변경했습니다.');
+  };
+  pop.appendChild(renBtn);
+
+  addSep();
+
+  // 4. Export Canvas to File (.refstage.json) & Import from File
+  const expBtn = document.createElement('button');
+  expBtn.className = 'pop-item';
+  expBtn.textContent = '파일로 백업 내보내기 (.json)';
+  expBtn.onclick = async () => {
+    closeAllPopovers();
+    const cur = getActiveBoard();
+    if (!cur) return;
+    await saveBoard(cur);
+    const sketchUrl = sketchEngine.hasInk ? sketchEngine.exportDataURL() : null;
+    const payload = JSON.stringify({ version: 2, board: cur, sketchDataUrl: sketchUrl });
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${cur.name.replace(/[^\w가-힣-]/g, '_')}.refstage.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('캔버스 백업 파일을 다운로드했습니다.');
+  };
+  pop.appendChild(expBtn);
+
+  const impBtn = document.createElement('button');
+  impBtn.className = 'pop-item';
+  impBtn.textContent = '백업 파일에서 캔버스 불러오기';
+  impBtn.onclick = () => {
+    closeAllPopovers();
+    document.getElementById('input-board-json').click();
+  };
+  pop.appendChild(impBtn);
+
+  addSep();
+
+  // 5. Delete Current Canvas
+  const delBtn = document.createElement('button');
+  delBtn.className = 'pop-item danger';
+  delBtn.textContent = '현재 캔버스 삭제';
+  delBtn.onclick = async () => {
+    closeAllPopovers();
+    const cur = getActiveBoard();
+    if (!cur || !confirm(`"${cur.name}" 캔버스를 완전히 삭제할까요?`)) return;
+    state.boards = state.boards.filter((x) => x.id !== cur.id);
+    await deleteBoardFromDB(cur.id);
+    if (!state.boards.length) {
+      const fresh = createEmptyBoard('메인 레퍼런스 보드');
+      state.boards.push(fresh);
+      await saveBoard(fresh);
+    }
+    await switchToBoard(state.boards[0].id);
+    showToast('캔버스를 삭제했습니다.');
+  };
+  pop.appendChild(delBtn);
 
   openPopover('board-popover');
+};
+
+document.getElementById('input-board-json').onchange = async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const txt = await file.text();
+    const parsed = JSON.parse(txt);
+    const importedBoard = parsed.board || parsed;
+    if (!importedBoard || !Array.isArray(importedBoard.items)) {
+      showToast('올바른 캔버스 파일이 아닙니다.');
+      return;
+    }
+    importedBoard.id = uid();
+    importedBoard.name = (importedBoard.name || '불러온 캔버스') + ' (불러옴)';
+    importedBoard.updatedAt = Date.now();
+    state.boards.unshift(importedBoard);
+    await saveBoard(importedBoard);
+    if (parsed.sketchDataUrl) {
+      await saveSketchDataURL(importedBoard.id, parsed.sketchDataUrl);
+    }
+    await switchToBoard(importedBoard.id);
+    showToast(`"${importedBoard.name}" 불러오기 완료!`);
+  } catch {
+    showToast('파일을 읽지 못했습니다.');
+  }
+};
+
+// Quick Multi-Select Toggle on Top Bar
+function setMultiSelectMode(on) {
+  state.multiSelect = on;
+  if (on && state.toolMode !== 'arrange') {
+    setToolMode('arrange');
+  }
+  const btn = document.getElementById('btn-quick-multiselect');
+  btn.classList.toggle('active-pill', on);
+  btn.textContent = on ? '다중선택 중' : '다중선택';
+  canvasCtrl.syncCardSelectionDOM();
+  updateContextBars();
+}
+
+document.getElementById('btn-quick-multiselect').onclick = () => {
+  setMultiSelectMode(!state.multiSelect);
+  if (state.multiSelect) {
+    showToast('사진들을 차례대로 터치해 여러 장 골라보세요.');
+  }
 };
 
 document.getElementById('btn-global-gray').onclick = () => {
@@ -256,10 +409,22 @@ document.getElementById('btn-global-gray').onclick = () => {
 document.getElementById('btn-add-menu').onclick = () => openPopover('add-popover');
 document.getElementById('btn-more-menu').onclick = () => {
   const board = getActiveBoard();
-  document.getElementById('act-toggle-multiselect').textContent = `다중 선택 모드: ${state.multiSelect ? '켜짐' : '꺼짐'}`;
   document.getElementById('act-toggle-global-flip').textContent = `전체 좌우 반전: ${board?.isGlobalFlipH ? '켜짐' : '꺼짐'}`;
   document.getElementById('act-toggle-annotations').textContent = `스케치·메모 표시: ${board?.showAnnotations ? '켜짐' : '꺼짐'}`;
   openPopover('more-popover');
+};
+
+document.getElementById('act-clear-board').onclick = async () => {
+  closeAllPopovers();
+  const board = getActiveBoard();
+  if (!board || !confirm('현재 캔버스의 모든 사진, 메모, 스케치를 비울까요?')) return;
+  board.items = [];
+  board.notes = [];
+  state.selectedIds = new Set();
+  sketchEngine.clearAll();
+  await saveSketchDataURL(board.id, sketchEngine.exportDataURL());
+  scheduleBoardSave(true);
+  showToast('캔버스를 비웠습니다.');
 };
 
 // --- Import Folder / Photos / Sticky Note ---
@@ -310,13 +475,13 @@ async function importFilesToCanvas(fileList, dropPoint = null) {
   const gap = 14;
   const start = dropPoint || canvasCtrl.screenToWorld(30, 80);
   const colY = Array(cols).fill(start.y);
-  let maxZ = Math.max(0, ...board.items.map((i) => i.zIndex || 0));
+  let maxZ = Math.max(1, ...board.items.map((i) => i.zIndex || 1));
   const newIds = new Set();
 
   loaded.forEach((entry, idx) => {
     const col = idx % cols;
     const ratio = entry.width / Math.max(1, entry.height);
-    const h = Math.max(68, Math.min(300, cellW / Math.max(0.25, ratio)));
+    const h = cellW / Math.max(0.15, ratio);
     maxZ += 1;
     const item = {
       id: uid(),
@@ -343,7 +508,7 @@ async function importFilesToCanvas(fileList, dropPoint = null) {
     newIds.add(item.id);
   });
 
-  state.selectedIds = newIds;
+  state.selectedIds = new Set([board.items[board.items.length - 1].id]);
   scheduleBoardSave(true);
   showToast(`${loaded.length}장을 캔버스에 정렬했습니다.`);
 }
@@ -357,14 +522,18 @@ document.getElementById('input-photos').onchange = async (e) => {
   e.target.value = '';
 };
 
+/** Places single image or 3D snapshot onto canvas preserving 100% exact aspect ratio (never squished!) */
 function addSingleImageToCanvas(dataUrl, width, height, title, linked3DScene = null) {
   const board = getActiveBoard();
   if (!board) return;
   const center = canvasCtrl.screenToWorld(window.innerWidth * 0.5, window.innerHeight * 0.42);
-  const ratio = width / Math.max(1, height);
-  const targetW = 195;
-  const targetH = Math.max(75, Math.min(340, targetW / Math.max(0.25, ratio)));
-  const maxZ = Math.max(0, ...board.items.map((i) => i.zIndex || 0)) + 1;
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const aspectRatio = safeW / safeH;
+
+  const targetW = 220;
+  const targetH = targetW / aspectRatio;
+  const maxZ = Math.max(1, ...board.items.map((i) => i.zIndex || 1)) + 1;
   const cascade = (board.items.length % 5) * 14;
 
   const item = {
@@ -408,7 +577,7 @@ function autoArrange(style) {
     : board.items.filter((i) => !i.isLocked);
   if (!targets.length) return;
 
-  const gap = 14;
+  const gap = 12;
   const stdW = 165;
   const ax = Math.min(...targets.map((t) => t.x));
   const ay = Math.min(...targets.map((t) => t.y));
@@ -419,7 +588,7 @@ function autoArrange(style) {
     targets.forEach((it, idx) => {
       const col = idx % cols;
       const ratio = it.width / Math.max(1, it.height);
-      const h = Math.max(68, stdW / Math.max(0.25, ratio));
+      const h = stdW / Math.max(0.15, ratio);
       it.width = stdW; it.height = h; it.rotation = 0;
       it.x = ax + col * (stdW + gap) + stdW * 0.5;
       it.y = colY[col] + h * 0.5;
@@ -430,7 +599,7 @@ function autoArrange(style) {
     for (const it of targets) {
       const ratio = it.width / Math.max(1, it.height);
       const h = 155;
-      const w = Math.max(70, h * ratio);
+      const w = h * ratio;
       it.width = w; it.height = h; it.rotation = 0;
       it.x = cx + w * 0.5; it.y = ay + h * 0.5;
       cx += w + gap;
@@ -439,7 +608,7 @@ function autoArrange(style) {
     let cy = ay;
     for (const it of targets) {
       const ratio = it.width / Math.max(1, it.height);
-      const h = Math.max(68, stdW / Math.max(0.25, ratio));
+      const h = stdW / Math.max(0.15, ratio);
       it.width = stdW; it.height = h; it.rotation = 0;
       it.x = ax + stdW * 0.5; it.y = cy + h * 0.5;
       cy += h + gap;
@@ -448,13 +617,6 @@ function autoArrange(style) {
   scheduleBoardSave(true);
   showToast('정렬 완료');
 }
-
-document.getElementById('act-toggle-multiselect').onclick = () => {
-  closeAllPopovers();
-  state.multiSelect = !state.multiSelect;
-  updateContextBars();
-  showToast(state.multiSelect ? '다중 선택 모드 켜짐' : '다중 선택 모드 꺼짐');
-};
 
 document.getElementById('act-toggle-global-flip').onclick = () => {
   closeAllPopovers();
@@ -480,7 +642,6 @@ document.getElementById('act-reset-view').onclick = () => {
   scheduleBoardSave(true);
 };
 
-// Focus Overlay Close
 document.getElementById('btn-close-focus').onclick = () => document.getElementById('focus-overlay').classList.add('hidden');
 document.getElementById('focus-overlay').ondblclick = () => document.getElementById('focus-overlay').classList.add('hidden');
 
@@ -488,10 +649,17 @@ document.getElementById('focus-overlay').ondblclick = () => document.getElementB
 
 function setToolMode(mode) {
   state.toolMode = mode;
+  if (mode !== 'arrange' && state.multiSelect) {
+    state.multiSelect = false;
+    const mb = document.getElementById('btn-quick-multiselect');
+    mb.classList.remove('active-pill');
+    mb.textContent = '다중선택';
+  }
   document.querySelectorAll('.dock-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === mode);
   });
-  document.getElementById('brush-strength-label').textContent = mode === 'smudge' ? '흐림' : '농도';
+  document.getElementById('brush-type-group').classList.toggle('hidden', mode === 'smudge');
+  document.getElementById('brush-strength-label').textContent = mode === 'smudge' ? '혼색강도' : '농도';
   document.getElementById('brush-strength-slider').value = mode === 'smudge'
     ? Math.round(sketchEngine.smudgeStrength * 100)
     : Math.round(sketchEngine.opacity * 100);
@@ -518,7 +686,7 @@ document.getElementById('btn-expand-dock').onclick = () => {
 
 function updateEyedropperBar(hex) {
   document.getElementById('eyedrop-swatch').style.background = hex;
-  document.getElementById('eyedrop-info').textContent = `${hex} · ${luminancePercent(hex)}%`;
+  document.getElementById('eyedrop-info').textContent = `${hex} · 명도 ${luminancePercent(hex)}%`;
 }
 
 async function updateContextBars() {
@@ -541,7 +709,7 @@ async function updateContextBars() {
     barEye.classList.remove('hidden');
     return;
   }
-  if (state.multiSelect && state.selectedIds.size > 0) {
+  if (state.multiSelect) {
     document.getElementById('multi-count-label').textContent = `${state.selectedIds.size}장 선택됨`;
     barMulti.classList.remove('hidden');
     return;
@@ -554,6 +722,9 @@ async function updateContextBars() {
     if (item) {
       barSel.classList.remove('hidden');
       document.getElementById('ctx-edit-3d').classList.toggle('hidden', !item.linked3DScene);
+      const lockBtn = document.getElementById('ctx-lock');
+      lockBtn.textContent = item.isLocked ? '잠금해제' : '잠금';
+      lockBtn.classList.toggle('warn-active', Boolean(item.isLocked));
       const processed = await canvasCtrl.getProcessedImageDataURL(item, board.isGlobalGrayscale);
       document.getElementById('procreate-drag-thumb').src = processed.dataUrl;
     }
@@ -573,13 +744,24 @@ document.getElementById('ctx-edit-3d').onclick = () => {
   if (!item?.linked3DScene) return;
   state.editing3DItemId = item.id;
   if (item.linked3DScene.type === 'perspective') {
-    state.perspectiveState = JSON.parse(JSON.stringify(item.linked3DScene.state));
+    state.perspectiveState = normalizePerspectiveState(JSON.parse(JSON.stringify(item.linked3DScene.state)));
     state.selectedBlockId = state.perspectiveState.blocks[0]?.id || null;
     openAuxSheet('perspective');
   } else {
-    state.poseState = JSON.parse(JSON.stringify(item.linked3DScene.state));
+    state.poseState = {
+      ...createDefaultPoseState(item.linked3DScene.state?.modelKind || 'fullBody'),
+      ...JSON.parse(JSON.stringify(item.linked3DScene.state))
+    };
     openAuxSheet('pose');
   }
+};
+
+document.getElementById('ctx-lock').onclick = () => {
+  const item = getPrimarySelectedItem();
+  if (!item) return;
+  item.isLocked = !item.isLocked;
+  scheduleBoardSave(true);
+  showToast(item.isLocked ? '이미지 위치·순서 고정됨' : '잠금 해제됨');
 };
 
 document.getElementById('ctx-flip').onclick = () => {
@@ -616,10 +798,25 @@ document.getElementById('ctx-inspect').onclick = () => {
   if (item) openInspectorSheet(item);
 };
 
-// Drawing Bar Controls
+// Drawing Bar Controls (Hard/Soft Brush + Pressure ON/OFF)
 document.getElementById('brush-color-input').oninput = (e) => {
   sketchEngine.color = e.target.value.toUpperCase();
 };
+
+document.querySelectorAll('[data-btype]').forEach((btn) => {
+  btn.onclick = () => {
+    sketchEngine.brushType = btn.dataset.btype;
+    document.querySelectorAll('[data-btype]').forEach((b) => b.classList.toggle('active', b === btn));
+  };
+});
+
+document.getElementById('btn-pressure-toggle').onclick = (e) => {
+  sketchEngine.usePressure = !sketchEngine.usePressure;
+  const btn = e.currentTarget;
+  btn.textContent = sketchEngine.usePressure ? '필압 ON' : '필압 OFF';
+  btn.classList.toggle('active-toggle', sketchEngine.usePressure);
+};
+
 document.getElementById('brush-size-slider').oninput = (e) => {
   sketchEngine.brushSize = Number(e.target.value);
 };
@@ -653,26 +850,45 @@ document.getElementById('btn-save-color').onclick = () => {
 document.getElementById('btn-use-brush').onclick = () => setToolMode('brush');
 
 // Multi-Select Controls
+document.getElementById('btn-multi-all').onclick = () => {
+  const board = getActiveBoard();
+  if (!board) return;
+  state.selectedIds = new Set(board.items.map((i) => i.id));
+  canvasCtrl.syncCardSelectionDOM();
+  updateContextBars();
+};
+document.getElementById('btn-multi-clear').onclick = () => {
+  state.selectedIds = new Set();
+  canvasCtrl.syncCardSelectionDOM();
+  updateContextBars();
+};
 document.getElementById('btn-multi-palette').onclick = async () => {
   const board = getActiveBoard();
   if (!board) return;
   const items = board.items.filter((i) => state.selectedIds.has(i.id));
+  if (!items.length) { showToast('먼저 사진을 1장 이상 선택해 주세요.'); return; }
   await extractPaletteForItems(items);
-  state.multiSelect = false;
-  updateContextBars();
+  setMultiSelectMode(false);
   openAuxSheet('palette');
 };
 document.getElementById('btn-multi-done').onclick = () => {
-  state.multiSelect = false;
-  updateContextBars();
+  setMultiSelectMode(false);
 };
 
-// --- Image Inspector Sheet (Grayscale, Posterize, Flip, Grid, Non-destructive Crop, Lock, Rotation) ---
+// --- Image Inspector Sheet (Auto-lifts canvas so edited image stays visible above sheet!) ---
+
+function closeInspectorSheet() {
+  document.getElementById('inspector-sheet').classList.add('hidden');
+  canvasCtrl.restoreCanvasLift();
+}
 
 function openInspectorSheet(item) {
   const sheet = document.getElementById('inspector-sheet');
   const body = document.getElementById('inspector-content');
   sheet.classList.remove('hidden');
+
+  // Lift canvas up so the selected image is clearly centered above the 54% sheet!
+  canvasCtrl.liftCanvasForItem(item, 0.54);
 
   const render = () => {
     const crop = item.crop || { x: 0, y: 0, w: 1, h: 1 };
@@ -763,9 +979,7 @@ function openInspectorSheet(item) {
   render();
 }
 
-document.getElementById('btn-close-inspector').onclick = () => {
-  document.getElementById('inspector-sheet').classList.add('hidden');
-};
+document.getElementById('btn-close-inspector').onclick = closeInspectorSheet;
 
 // --- Auxiliary Studio Sheet (3D Perspective, 3D Pose, Palette, Online Ref, Croquis) ---
 
@@ -777,13 +991,27 @@ function disposeActiveAux() {
   croquis.stop();
 }
 
+function closeAuxSheet() {
+  disposeActiveAux();
+  state.editing3DItemId = null;
+  document.getElementById('aux-sheet').classList.add('hidden');
+  canvasCtrl.restoreCanvasLift();
+}
+
 function openAuxSheet(tab) {
+  closeInspectorSheet();
   disposeActiveAux();
   state.activeAuxTab = tab;
   document.getElementById('aux-sheet').classList.remove('hidden');
   document.querySelectorAll('.sheet-tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.aux === tab);
   });
+
+  // Also gently lift selected item if user opens palette or re-edits a 3D card
+  const selItem = getPrimarySelectedItem();
+  if (selItem && (tab === 'palette' || state.editing3DItemId)) {
+    canvasCtrl.liftCanvasForItem(selItem, 0.76);
+  }
 
   if (tab === 'perspective') renderPerspectiveSheet();
   else if (tab === 'pose') renderPoseSheet();
@@ -799,15 +1027,12 @@ document.querySelectorAll('.aux-btn, .sheet-tab').forEach((btn) => {
   };
 });
 
-document.getElementById('btn-close-aux').onclick = () => {
-  disposeActiveAux();
-  state.editing3DItemId = null;
-  document.getElementById('aux-sheet').classList.add('hidden');
-};
+document.getElementById('btn-close-aux').onclick = closeAuxSheet;
 
 // 1. 3D Perspective & Landscape Blockout Sheet
 function renderPerspectiveSheet() {
   const body = document.getElementById('aux-content');
+  state.perspectiveState = normalizePerspectiveState(state.perspectiveState);
   const ps = state.perspectiveState;
   if (!state.selectedBlockId || !ps.blocks.some((b) => b.id === state.selectedBlockId)) {
     state.selectedBlockId = ps.blocks[0]?.id || null;
@@ -822,24 +1047,64 @@ function renderPerspectiveSheet() {
         </div>
         <button id="p3d-send-canvas" class="primary-btn">${state.editing3DItemId ? '3D 카드 업데이트' : '캔버스에 올리기'}</button>
       </div>
+
       <div id="p3d-viewport" class="viewport-3d">
-        <span class="viewport-3d-hint">드래그: 회전 · 두 손가락: 이동/줌 · 탭: 도형 선택</span>
+        <div class="viewport-3d-toolbar">
+          <div class="vp-tool-group">
+            <button class="vp-btn ${state.gizmoMode === 'translate' ? 'active' : ''}" data-gmode="translate">이동</button>
+            <button class="vp-btn ${state.gizmoMode === 'scale' ? 'active' : ''}" data-gmode="scale">크기·모양</button>
+            <button class="vp-btn ${state.gizmoMode === 'rotate' ? 'active' : ''}" data-gmode="rotate">회전</button>
+            <button class="vp-btn ${state.gizmoMode === 'none' ? 'active' : ''}" data-gmode="none">핸들숨김</button>
+          </div>
+          <div class="vp-tool-group">
+            <button id="p3d-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원표시</button>
+          </div>
+        </div>
+        <span class="viewport-3d-hint">도형 클릭 후 화살표로 직접 위치·크기·모양 조절</span>
       </div>
+
       <div class="seg-bar">
-        <button class="seg-btn ${state.perspectiveSection === 'blocks' ? 'active' : ''}" data-psec="blocks">도형 (${ps.blocks.length}/${MAX_BLOCKS})</button>
-        <button class="seg-btn ${state.perspectiveSection === 'camera' ? 'active' : ''}" data-psec="camera">화각·투시 (${ps.focalLengthMM}mm)</button>
-        <button class="seg-btn ${state.perspectiveSection === 'light' ? 'active' : ''}" data-psec="light">광원·안개</button>
+        <button class="seg-btn ${state.perspectiveSection === 'blocks' ? 'active' : ''}" data-psec="blocks">도형·색상</button>
+        <button class="seg-btn ${state.perspectiveSection === 'camera' ? 'active' : ''}" data-psec="camera">화각·어안</button>
+        <button class="seg-btn ${state.perspectiveSection === 'light' ? 'active' : ''}" data-psec="light">광원·하늘·바닥</button>
       </div>
       <div id="p3d-controls"></div>
     </div>
   `;
 
-  activeViewport3D = new PerspectiveViewport3D(body.querySelector('#p3d-viewport'), (blockId) => {
-    state.selectedBlockId = blockId;
-    activeViewport3D.sync(state.perspectiveState, state.selectedBlockId);
-    renderPerspectiveControls();
+  activeViewport3D = new PerspectiveViewport3D(body.querySelector('#p3d-viewport'), {
+    onSelectBlock: (blockId) => {
+      state.selectedBlockId = blockId;
+      activeViewport3D.sync(state.perspectiveState, state.selectedBlockId);
+      renderPerspectiveControls();
+    },
+    onBlockTransformed: (blk) => {
+      syncSliderDisplay(body, 'blk-px', blk.posX, '');
+      syncSliderDisplay(body, 'blk-py', blk.posY, '');
+      syncSliderDisplay(body, 'blk-pz', blk.posZ, '');
+      syncSliderDisplay(body, 'blk-sx', blk.scaleX, '');
+      syncSliderDisplay(body, 'blk-sy', blk.scaleY, '');
+      syncSliderDisplay(body, 'blk-sz', blk.scaleZ, '');
+      syncSliderDisplay(body, 'blk-ry', blk.rotY, '°');
+    }
   });
+  activeViewport3D.setGizmoMode(state.gizmoMode);
   activeViewport3D.sync(ps, state.selectedBlockId);
+
+  // Viewport overlay buttons (Direct Gizmo mode + Light position indicator toggle)
+  body.querySelectorAll('[data-gmode]').forEach((btn) => {
+    btn.onclick = () => {
+      state.gizmoMode = btn.dataset.gmode;
+      body.querySelectorAll('[data-gmode]').forEach((x) => x.classList.toggle('active', x === btn));
+      activeViewport3D.setGizmoMode(state.gizmoMode);
+    };
+  });
+
+  body.querySelector('#p3d-light-gizmo').onclick = (e) => {
+    ps.showLightGizmo = !ps.showLightGizmo;
+    e.currentTarget.classList.toggle('active', ps.showLightGizmo);
+    activeViewport3D.sync(ps, state.selectedBlockId);
+  };
 
   body.querySelector('#p3d-preset-castle').onclick = () => {
     state.perspectiveState = createFantasyCastlePreset();
@@ -851,8 +1116,9 @@ function renderPerspectiveSheet() {
     state.selectedBlockId = state.perspectiveState.blocks[0]?.id || null;
     renderPerspectiveSheet();
   };
+
   body.querySelector('#p3d-send-canvas').onclick = () => {
-    const snap = activeViewport3D.snapshotDataURL();
+    const snap = activeViewport3D.snapshot();
     const copyState = JSON.parse(JSON.stringify(state.perspectiveState));
     const linked = { type: 'perspective', state: copyState };
     const board = getActiveBoard();
@@ -860,19 +1126,20 @@ function renderPerspectiveSheet() {
     if (state.editing3DItemId && board) {
       const target = board.items.find((i) => i.id === state.editing3DItemId);
       if (target) {
-        target.src = snap;
+        target.src = snap.dataUrl;
+        const aspect = Math.max(0.2, snap.width / Math.max(1, snap.height));
+        target.height = target.width / aspect;
         target.linked3DScene = linked;
         canvasCtrl.clearFilterCache();
         scheduleBoardSave(true);
         showToast('3D 투시 카드를 업데이트했습니다.');
       }
     } else {
-      addSingleImageToCanvas(snap, 640, 490, `3D 투시 (${copyState.focalLengthMM}mm)`, linked);
-      showToast('3D 투시 장면을 캔버스에 올렸습니다. 위에서 스케치도 가능합니다.');
+      const label = copyState.fisheyeEnabled ? `3D 어안 투시` : `3D 투시 (${copyState.focalLengthMM}mm)`;
+      addSingleImageToCanvas(snap.dataUrl, snap.width, snap.height, label, linked);
+      showToast('3D 투시 장면을 정비율로 캔버스에 올렸습니다.');
     }
-    disposeActiveAux();
-    state.editing3DItemId = null;
-    document.getElementById('aux-sheet').classList.add('hidden');
+    closeAuxSheet();
   };
 
   body.querySelectorAll('[data-psec]').forEach((b) => {
@@ -891,32 +1158,37 @@ function renderPerspectiveSheet() {
       const sel = cur.blocks.find((b) => b.id === state.selectedBlockId);
       ctrl.innerHTML = `
         <div class="panel-card">
+          <div class="panel-row">
+            <span class="panel-sub">도형 추가 (${cur.blocks.length}/${MAX_BLOCKS})</span>
+          </div>
           <div class="seg-bar">
             <button class="secondary-btn" data-add-shape="box">+ 직육면체</button>
             <button class="secondary-btn" data-add-shape="cylinder">+ 원기둥</button>
-            <button class="secondary-btn" data-add-shape="cone">+ 봉우리</button>
-            <button class="secondary-btn" data-add-shape="ramp">+ 경사</button>
+            <button class="secondary-btn" data-add-shape="cone">+ 원뿔</button>
           </div>
           <div class="chip-scroll">
             ${cur.blocks.map((b) => `<button class="chip-sel ${b.id === state.selectedBlockId ? 'active' : ''}" data-sel-block="${b.id}">${escapeHtml(b.name)}</button>`).join('')}
           </div>
           ${sel ? `
             <div class="panel-row">
-              <span class="panel-title">${escapeHtml(sel.name)}</span>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <input id="blk-color" type="color" class="color-well" value="${sel.color || '#c5ccd6'}" title="도형 색상" />
+                <span class="panel-title">${escapeHtml(sel.name)}</span>
+              </div>
               <div class="ctx-actions">
                 <button id="blk-ground" class="mini-btn">바닥 맞춤</button>
                 <button id="blk-dup" class="mini-btn">복제</button>
                 <button id="blk-del" class="mini-btn danger">삭제</button>
               </div>
             </div>
-            ${sliderHtml('blk-px', '위치 X', -20, 20, 0.2, sel.posX, '')}
-            ${sliderHtml('blk-py', '위치 Y', 0, 20, 0.2, sel.posY, '')}
-            ${sliderHtml('blk-pz', '위치 Z', -25, 15, 0.2, sel.posZ, '')}
-            ${sliderHtml('blk-sx', '가로 W', 0.4, 18, 0.2, sel.scaleX, '')}
-            ${sliderHtml('blk-sy', '높이 H', 0.4, 22, 0.2, sel.scaleY, '')}
-            ${sliderHtml('blk-sz', '깊이 D', 0.4, 18, 0.2, sel.scaleZ, '')}
+            ${sliderHtml('blk-px', '위치 X', -25, 25, 0.2, sel.posX, '')}
+            ${sliderHtml('blk-py', '위치 Y', 0, 22, 0.2, sel.posY, '')}
+            ${sliderHtml('blk-pz', '위치 Z', -28, 18, 0.2, sel.posZ, '')}
+            ${sliderHtml('blk-sx', '가로 W', 0.3, 20, 0.2, sel.scaleX, '')}
+            ${sliderHtml('blk-sy', '높이 H', 0.3, 24, 0.2, sel.scaleY, '')}
+            ${sliderHtml('blk-sz', '깊이 D', 0.3, 20, 0.2, sel.scaleZ, '')}
             ${sliderHtml('blk-ry', '회전 Y', -180, 180, 1, sel.rotY, '°')}
-          ` : '<div class="panel-sub">위 버튼으로 도형을 추가하세요.</div>'}
+          ` : '<div class="panel-sub">위 버튼으로 직육면체·원기둥·원뿔을 추가하세요.</div>'}
         </div>
       `;
 
@@ -924,7 +1196,7 @@ function renderPerspectiveSheet() {
         b.onclick = () => {
           if (cur.blocks.length >= MAX_BLOCKS) { showToast(`최대 ${MAX_BLOCKS}개까지 배치할 수 있습니다.`); return; }
           const shape = b.dataset.addShape;
-          const names = { box: '직육면체', cylinder: '원기둥', cone: '봉우리', ramp: '경사면' };
+          const names = { box: '직육면체', cylinder: '원기둥', cone: '원뿔' };
           const idx = cur.blocks.length + 1;
           const nb = { id: uid(), name: `${names[shape]} ${idx}`, shape, posX: ((idx % 5) - 2) * 2.2, posY: 1.5, posZ: -Math.floor(idx / 5) * 3, scaleX: 2.2, scaleY: 3.0, scaleZ: 2.2, rotY: 0, color: '#c5ccd6' };
           cur.blocks.push(nb);
@@ -943,6 +1215,10 @@ function renderPerspectiveSheet() {
       });
 
       if (sel) {
+        ctrl.querySelector('#blk-color').oninput = (e) => {
+          sel.color = e.target.value;
+          activeViewport3D.sync(cur, sel.id);
+        };
         bindSlider(ctrl, 'blk-px', (v) => { sel.posX = v; activeViewport3D.sync(cur, sel.id); }, '');
         bindSlider(ctrl, 'blk-py', (v) => { sel.posY = v; activeViewport3D.sync(cur, sel.id); }, '');
         bindSlider(ctrl, 'blk-pz', (v) => { sel.posZ = v; activeViewport3D.sync(cur, sel.id); }, '');
@@ -951,10 +1227,10 @@ function renderPerspectiveSheet() {
         bindSlider(ctrl, 'blk-sz', (v) => { sel.scaleZ = v; activeViewport3D.sync(cur, sel.id); }, '');
         bindSlider(ctrl, 'blk-ry', (v) => { sel.rotY = v; activeViewport3D.sync(cur, sel.id); }, '°');
 
-        ctrl.querySelector('#blk-ground').onclick = () => { sel.posY = sel.scaleY * 0.5; activeViewport3D.sync(cur, sel.id); renderPerspectiveControls(); };
+        ctrl.querySelector('#blk-ground').onclick = () => { sel.posY = Number((sel.scaleY * 0.5).toFixed(2)); activeViewport3D.sync(cur, sel.id); renderPerspectiveControls(); };
         ctrl.querySelector('#blk-dup').onclick = () => {
           if (cur.blocks.length >= MAX_BLOCKS) return;
-          const dup = { ...sel, id: uid(), name: sel.name + ' 복사', posX: sel.posX + 2 };
+          const dup = { ...sel, id: uid(), name: sel.name + ' 복사', posX: Number((sel.posX + 2).toFixed(2)) };
           cur.blocks.push(dup);
           state.selectedBlockId = dup.id;
           activeViewport3D.sync(cur, dup.id);
@@ -970,11 +1246,17 @@ function renderPerspectiveSheet() {
     } else if (state.perspectiveSection === 'camera') {
       ctrl.innerHTML = `
         <div class="panel-card">
-          <div class="panel-title">렌즈 화각 (35mm 환산 초점거리)</div>
+          <div class="panel-title">렌즈 화각 (초광각 ~ 망원)</div>
           <div class="seg-bar">
-            ${[14, 24, 35, 50, 85].map((mm) => `<button class="seg-btn ${Math.abs(cur.focalLengthMM - mm) < 1 ? 'active' : ''}" data-mm="${mm}">${mm}mm</button>`).join('')}
+            ${[10, 14, 24, 35, 50, 85].map((mm) => `<button class="seg-btn ${Math.abs(cur.focalLengthMM - mm) < 1 ? 'active' : ''}" data-mm="${mm}">${mm}mm</button>`).join('')}
           </div>
-          ${sliderHtml('cam-fov', '화각 미세', 12, 100, 1, cur.focalLengthMM, 'mm')}
+          ${sliderHtml('cam-fov', '화각 미세', 8, 100, 1, cur.focalLengthMM, 'mm')}
+          <div class="panel-row">
+            <span class="panel-title">어안렌즈 (곡선 광각 왜곡)</span>
+            <button id="tog-fisheye" class="secondary-btn">${cur.fisheyeEnabled ? '어안: 켜짐' : '어안: 꺼짐'}</button>
+          </div>
+          ${cur.fisheyeEnabled ? sliderHtml('cam-fish', '어안 곡률', 0.15, 1.4, 0.05, cur.fisheyeStrength, '') : ''}
+          <div class="pop-sep"></div>
           <div class="panel-row"><span class="panel-sub">원근 바닥 그리드</span><button id="tog-grid" class="secondary-btn">${cur.showGrid ? '켜짐' : '꺼짐'}</button></div>
           ${sliderHtml('cam-gsp', '그리드 간격', 1, 6, 0.5, cur.gridSpacing, 'm')}
           <div class="panel-row"><span class="panel-sub">지평선 (Eye Level)</span><button id="tog-hor" class="secondary-btn">${cur.showHorizon ? '켜짐' : '꺼짐'}</button></div>
@@ -986,6 +1268,15 @@ function renderPerspectiveSheet() {
         b.onclick = () => { cur.focalLengthMM = Number(b.dataset.mm); activeViewport3D.sync(cur, state.selectedBlockId); renderPerspectiveControls(); };
       });
       bindSlider(ctrl, 'cam-fov', (v) => { cur.focalLengthMM = v; activeViewport3D.sync(cur, state.selectedBlockId); }, 'mm');
+      ctrl.querySelector('#tog-fisheye').onclick = () => {
+        cur.fisheyeEnabled = !cur.fisheyeEnabled;
+        if (cur.fisheyeEnabled && cur.focalLengthMM > 18) cur.focalLengthMM = 14;
+        activeViewport3D.sync(cur, state.selectedBlockId);
+        renderPerspectiveControls();
+      };
+      if (cur.fisheyeEnabled) {
+        bindSlider(ctrl, 'cam-fish', (v) => { cur.fisheyeStrength = v; activeViewport3D.sync(cur, state.selectedBlockId); }, '');
+      }
       bindSlider(ctrl, 'cam-gsp', (v) => { cur.gridSpacing = v; activeViewport3D.sync(cur, state.selectedBlockId); }, 'm');
       ctrl.querySelector('#tog-grid').onclick = () => { cur.showGrid = !cur.showGrid; activeViewport3D.sync(cur, state.selectedBlockId); renderPerspectiveControls(); };
       ctrl.querySelector('#tog-hor').onclick = () => { cur.showHorizon = !cur.showHorizon; activeViewport3D.sync(cur, state.selectedBlockId); renderPerspectiveControls(); };
@@ -994,7 +1285,22 @@ function renderPerspectiveSheet() {
     } else {
       ctrl.innerHTML = `
         <div class="panel-card">
-          <div class="panel-title">태양 광원 & 대기 원근(안개)</div>
+          <div class="panel-title">하늘 · 바닥 색상</div>
+          <div class="panel-row">
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;">
+              <input id="col-sky" type="color" class="color-well" value="${cur.skyColor || '#232d3b'}" />
+              <span>하늘·배경 색</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;">
+              <input id="col-ground" type="color" class="color-well" value="${cur.groundColor || '#2b2f38'}" />
+              <span>바닥 색</span>
+            </label>
+          </div>
+          <div class="pop-sep"></div>
+          <div class="panel-row">
+            <span class="panel-title">태양 광원 & 대기 안개</span>
+            <button id="tog-lgizmo" class="secondary-btn">${cur.showLightGizmo ? '광원표시: ON' : '광원표시: OFF'}</button>
+          </div>
           ${sliderHtml('l-az', '광원 방위', -180, 180, 1, cur.light.azimuth, '°')}
           ${sliderHtml('l-el', '태양 고도', 5, 85, 1, cur.light.elevation, '°')}
           ${sliderHtml('l-int', '주광 강도', 0.4, 4.0, 0.1, cur.light.intensity, '')}
@@ -1006,6 +1312,14 @@ function renderPerspectiveSheet() {
           ` : ''}
         </div>
       `;
+      ctrl.querySelector('#col-sky').oninput = (e) => { cur.skyColor = e.target.value; activeViewport3D.sync(cur, state.selectedBlockId); };
+      ctrl.querySelector('#col-ground').oninput = (e) => { cur.groundColor = e.target.value; activeViewport3D.sync(cur, state.selectedBlockId); };
+      ctrl.querySelector('#tog-lgizmo').onclick = () => {
+        cur.showLightGizmo = !cur.showLightGizmo;
+        body.querySelector('#p3d-light-gizmo').classList.toggle('active', cur.showLightGizmo);
+        activeViewport3D.sync(cur, state.selectedBlockId);
+        renderPerspectiveControls();
+      };
       bindSlider(ctrl, 'l-az', (v) => { cur.light.azimuth = v; activeViewport3D.sync(cur, state.selectedBlockId); }, '°');
       bindSlider(ctrl, 'l-el', (v) => { cur.light.elevation = v; activeViewport3D.sync(cur, state.selectedBlockId); }, '°');
       bindSlider(ctrl, 'l-int', (v) => { cur.light.intensity = v; activeViewport3D.sync(cur, state.selectedBlockId); }, '');
@@ -1020,10 +1334,11 @@ function renderPerspectiveSheet() {
   renderPerspectiveControls();
 }
 
-// 2. Articulated 3D Pose Studio Sheet (Head, Full Body, Hand)
+// 2. Articulated 3D Pose Studio Sheet (Head, Full Body, Hand + Visible Light Gizmo + True Aspect Ratio)
 function renderPoseSheet() {
   const body = document.getElementById('aux-content');
   const ps = state.poseState;
+  if (typeof ps.showLightGizmo !== 'boolean') ps.showLightGizmo = true;
   const descs = getJointDescriptors(ps.modelKind);
   if (!descs.some((d) => d.id === state.selectedJointId)) {
     state.selectedJointId = descs[0].id;
@@ -1040,6 +1355,12 @@ function renderPoseSheet() {
         <button id="pose-send-canvas" class="primary-btn">${state.editing3DItemId ? '업데이트' : '캔버스에 올리기'}</button>
       </div>
       <div id="pose-viewport" class="viewport-3d">
+        <div class="viewport-3d-toolbar">
+          <div></div>
+          <div class="vp-tool-group">
+            <button id="pose-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원표시</button>
+          </div>
+        </div>
         <span class="viewport-3d-hint">관절 부위 탭: 선택 · 드래그: 카메라 회전</span>
       </div>
       <div class="panel-row">
@@ -1061,9 +1382,18 @@ function renderPoseSheet() {
   });
   activeViewport3D.sync(ps, state.selectedJointId);
 
+  body.querySelector('#pose-light-gizmo').onclick = (e) => {
+    ps.showLightGizmo = !ps.showLightGizmo;
+    e.currentTarget.classList.toggle('active', ps.showLightGizmo);
+    activeViewport3D.sync(ps, state.selectedJointId);
+    if (state.poseLightMode) renderPoseControls();
+  };
+
   body.querySelectorAll('[data-mk]').forEach((b) => {
     b.onclick = () => {
+      const keepGizmo = ps.showLightGizmo;
       state.poseState = createDefaultPoseState(b.dataset.mk);
+      state.poseState.showLightGizmo = keepGizmo;
       state.selectedJointId = getJointDescriptors(b.dataset.mk)[0].id;
       renderPoseSheet();
     };
@@ -1079,7 +1409,7 @@ function renderPoseSheet() {
   };
 
   body.querySelector('#pose-send-canvas').onclick = () => {
-    const snap = activeViewport3D.snapshotDataURL();
+    const snap = activeViewport3D.snapshot();
     const copyState = JSON.parse(JSON.stringify(state.poseState));
     const linked = { type: 'pose', state: copyState };
     const board = getActiveBoard();
@@ -1088,19 +1418,19 @@ function renderPoseSheet() {
     if (state.editing3DItemId && board) {
       const target = board.items.find((i) => i.id === state.editing3DItemId);
       if (target) {
-        target.src = snap;
+        target.src = snap.dataUrl;
+        const aspect = Math.max(0.2, snap.width / Math.max(1, snap.height));
+        target.height = target.width / aspect;
         target.linked3DScene = linked;
         canvasCtrl.clearFilterCache();
         scheduleBoardSave(true);
         showToast('3D 포즈 카드를 업데이트했습니다.');
       }
     } else {
-      addSingleImageToCanvas(snap, 640, 490, `3D ${labels[copyState.modelKind]} 포즈`, linked);
-      showToast(`3D ${labels[copyState.modelKind]} 장면을 캔버스에 올렸습니다.`);
+      addSingleImageToCanvas(snap.dataUrl, snap.width, snap.height, `3D ${labels[copyState.modelKind]} 포즈`, linked);
+      showToast(`3D ${labels[copyState.modelKind]} 장면을 정비율로 올렸습니다.`);
     }
-    disposeActiveAux();
-    state.editing3DItemId = null;
-    document.getElementById('aux-sheet').classList.add('hidden');
+    closeAuxSheet();
   };
 
   function renderPoseControls() {
@@ -1112,13 +1442,22 @@ function renderPoseSheet() {
     if (state.poseLightMode) {
       ctrl.innerHTML = `
         <div class="panel-card">
-          <div class="panel-title">3D 조명 위치 조절</div>
+          <div class="panel-row">
+            <span class="panel-title">3D 조명 위치 조절</span>
+            <button id="pose-tog-lg" class="secondary-btn">${cur.showLightGizmo ? '광원표시: ON' : '광원표시: OFF'}</button>
+          </div>
           ${sliderHtml('pl-az', '광원 수평', -180, 180, 1, cur.light.azimuth, '°')}
           ${sliderHtml('pl-el', '광원 높이', -30, 85, 1, cur.light.elevation, '°')}
           ${sliderHtml('pl-int', '주광 강도', 0.4, 4.0, 0.1, cur.light.intensity, '')}
           ${sliderHtml('pl-amb', '환경광', 0.1, 1.5, 0.05, cur.light.ambient, '')}
         </div>
       `;
+      ctrl.querySelector('#pose-tog-lg').onclick = () => {
+        cur.showLightGizmo = !cur.showLightGizmo;
+        body.querySelector('#pose-light-gizmo').classList.toggle('active', cur.showLightGizmo);
+        activeViewport3D.sync(cur, state.selectedJointId);
+        renderPoseControls();
+      };
       bindSlider(ctrl, 'pl-az', (v) => { cur.light.azimuth = v; activeViewport3D.sync(cur, state.selectedJointId); }, '°');
       bindSlider(ctrl, 'pl-el', (v) => { cur.light.elevation = v; activeViewport3D.sync(cur, state.selectedJointId); }, '°');
       bindSlider(ctrl, 'pl-int', (v) => { cur.light.intensity = v; activeViewport3D.sync(cur, state.selectedJointId); }, '');
@@ -1239,16 +1578,16 @@ function applyNextPosePreset() {
   }
 }
 
-// 3. Palette Extraction, Procreate .swatches & Color Harmony Sheet
+// 3. Palette Diversity Extraction, Color Proportion (%) Bar, Multi-Photo Picker & OKLCH Harmonies
 async function extractPaletteForItems(items) {
   const board = getActiveBoard();
   if (!board || !items.length) return;
   const urls = items.map((i) => i.src);
   const colors = await extractPaletteFromDataURLs(urls, state.extractCount);
-  const title = items.length === 1 ? (items[0].title || '사진 팔레트') : `선택 ${items.length}장 팔레트`;
+  const title = items.length === 1 ? (items[0].title || '특징 팔레트') : `선택 ${items.length}장 팔레트`;
   board.palettes.unshift({ id: uid(), name: title, colors });
   scheduleBoardSave(false);
-  showToast(`${colors.length}색 팔레트를 추출했습니다.`);
+  showToast(`다양한 특징 색 ${colors.length}개를 추출했습니다.`);
 }
 
 function renderPaletteSheet() {
@@ -1259,34 +1598,80 @@ function renderPaletteSheet() {
   body.innerHTML = `
     <div class="panel-stack">
       <div class="seg-bar">
-        <button class="seg-btn ${state.paletteSection === 'palettes' ? 'active' : ''}" id="pal-sec-list">팔레트 · Procreate 내보내기</button>
-        <button class="seg-btn ${state.paletteSection === 'harmony' ? 'active' : ''}" id="pal-sec-harm">색채 조화 · 그림자 추천</button>
+        <button class="seg-btn ${state.paletteSection === 'palettes' ? 'active' : ''}" id="pal-sec-list">특징 팔레트</button>
+        <button class="seg-btn ${state.paletteSection === 'proportion' ? 'active' : ''}" id="pal-sec-prop">색상 비중(%)</button>
+        <button class="seg-btn ${state.paletteSection === 'harmony' ? 'active' : ''}" id="pal-sec-harm">조화·그림자</button>
       </div>
       <div id="pal-body" class="panel-stack"></div>
     </div>
   `;
 
   body.querySelector('#pal-sec-list').onclick = () => { state.paletteSection = 'palettes'; renderPaletteSheet(); };
+  body.querySelector('#pal-sec-prop').onclick = () => { state.paletteSection = 'proportion'; renderPaletteSheet(); };
   body.querySelector('#pal-sec-harm').onclick = () => { state.paletteSection = 'harmony'; renderPaletteSheet(); };
 
   const palBody = body.querySelector('#pal-body');
+  const selCount = state.selectedIds.size;
+
+  // Shared Multi-Image Picker Card helper
+  const renderMultiPickerHtml = () => {
+    if (!board.items.length) return '';
+    return `
+      <div class="panel-row">
+        <span class="panel-sub">${selCount > 0 ? `선택된 사진 ${selCount}장 기준` : `전체 사진 ${board.items.length}장 기준`}</span>
+        <button id="tog-sheet-picker" class="mini-btn">${state.showSheetImagePicker ? '사진 선택 접기' : '여러 사진 직접 고르기'}</button>
+      </div>
+      ${state.showSheetImagePicker ? `
+        <div class="thumb-pick-grid">
+          ${board.items.map((it) => {
+            const picked = state.selectedIds.has(it.id);
+            return `
+              <div class="thumb-pick-item ${picked ? 'picked' : ''}" data-tpick="${it.id}">
+                <img src="${it.src}" alt="" />
+                ${picked ? '<span class="thumb-pick-check">✓</span>' : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
+    `;
+  };
+
+  const bindMultiPickerEvents = (container) => {
+    const tog = container.querySelector('#tog-sheet-picker');
+    if (tog) {
+      tog.onclick = () => {
+        state.showSheetImagePicker = !state.showSheetImagePicker;
+        renderPaletteSheet();
+      };
+    }
+    container.querySelectorAll('[data-tpick]').forEach((el) => {
+      el.onclick = () => {
+        const id = el.dataset.tpick;
+        if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+        else state.selectedIds.add(id);
+        canvasCtrl.syncCardSelectionDOM();
+        updateContextBars();
+        renderPaletteSheet();
+      };
+    });
+  };
+
   if (state.paletteSection === 'palettes') {
-    const selCount = state.selectedIds.size;
     palBody.innerHTML = `
       <div class="panel-card">
+        <div class="panel-title">특이·포인트 색 중심 다양한 팔레트 추출</div>
+        ${renderMultiPickerHtml()}
+        ${sliderHtml('pal-cnt', '추출 색상 수', 4, 15, 1, state.extractCount, '색')}
         <div class="panel-row">
-          <span class="panel-title">사진에서 색상 팔레트 추출</span>
-          <span class="panel-sub">${selCount > 0 ? `선택 ${selCount}장` : `전체 ${board.items.length}장`}</span>
-        </div>
-        ${sliderHtml('pal-cnt', '추출 색상 수', 3, 15, 1, state.extractCount, '색')}
-        <div class="panel-row">
-          <button id="btn-do-extract" class="primary-btn" style="flex:1;" ${board.items.length ? '' : 'disabled'}>${selCount > 0 ? '선택 사진 추출' : '전체 보드 추출'}</button>
+          <button id="btn-do-extract" class="primary-btn" style="flex:1;" ${board.items.length ? '' : 'disabled'}>${selCount > 0 ? `선택 ${selCount}장 팔레트 추출` : '전체 보드 팔레트 추출'}</button>
           <button id="btn-add-cur-col" class="secondary-btn">현재 색 추가</button>
         </div>
       </div>
       <div id="pal-cards" class="panel-stack"></div>
     `;
 
+    bindMultiPickerEvents(palBody);
     bindSlider(palBody, 'pal-cnt', (v) => { state.extractCount = Math.round(v); }, '색');
     palBody.querySelector('#btn-do-extract').onclick = async () => {
       const targets = state.selectedIds.size > 0
@@ -1304,7 +1689,7 @@ function renderPaletteSheet() {
 
     const listEl = palBody.querySelector('#pal-cards');
     if (!board.palettes.length) {
-      listEl.innerHTML = '<div class="panel-sub" style="padding:8px;">아직 저장된 팔레트가 없습니다. 위 버튼으로 추출해 보세요.</div>';
+      listEl.innerHTML = '<div class="panel-sub" style="padding:8px;">아직 저장된 팔레트가 없습니다. 위 버튼으로 사진 속 다양한 색을 추출해 보세요.</div>';
     } else {
       for (const pal of board.palettes) {
         const card = document.createElement('div');
@@ -1326,7 +1711,7 @@ function renderPaletteSheet() {
         `;
         card.querySelector(`[data-dl="${pal.id}"]`).onclick = () => {
           downloadProcreateSwatches(pal);
-          showToast('.swatches 파일 다운로드됨 (Procreate에서 열기 가능)');
+          showToast('.swatches 다운로드 완료');
         };
         card.querySelector(`[data-del="${pal.id}"]`).onclick = () => {
           board.palettes = board.palettes.filter((p) => p.id !== pal.id);
@@ -1344,13 +1729,92 @@ function renderPaletteSheet() {
         listEl.appendChild(card);
       }
     }
+  } else if (state.paletteSection === 'proportion') {
+    // Color Dominance Percentage (%) Analyzer
+    palBody.innerHTML = `
+      <div class="panel-card">
+        <div class="panel-title">사진 속 색상 면적 비중(%) 분석</div>
+        <div class="panel-sub">주조색 · 보조색 · 강조색이 실제로 몇 %씩 차지하는지 확인합니다.</div>
+        ${renderMultiPickerHtml()}
+        ${sliderHtml('prop-k', '분류 색상 수', 3, 8, 1, state.proportionClusterCount, '색')}
+        <button id="btn-run-prop" class="primary-btn" ${board.items.length ? '' : 'disabled'}>${selCount > 0 ? `선택 ${selCount}장 비중 계산` : '전체 사진 비중 계산'}</button>
+      </div>
+      <div id="prop-result-box"></div>
+    `;
+
+    bindMultiPickerEvents(palBody);
+    bindSlider(palBody, 'prop-k', (v) => { state.proportionClusterCount = Math.round(v); }, '색');
+
+    const renderPropResults = () => {
+      const box = palBody.querySelector('#prop-result-box');
+      if (!state.proportionData.length) {
+        box.innerHTML = '<div class="panel-sub" style="padding:8px;">위 버튼을 누르면 색상 점유율 바가 표시됩니다.</div>';
+        return;
+      }
+      box.innerHTML = `
+        <div class="panel-card">
+          <div class="panel-row">
+            <span class="panel-title">색상 구성 비율</span>
+            <button id="btn-save-prop-pal" class="mini-btn">팔레트로 저장</button>
+          </div>
+          <div class="ratio-bar-track">
+            ${state.proportionData.map((d) => `<div class="ratio-bar-seg" data-hex="${d.hex}" style="width:${d.percent}%;background:${d.hex};" title="${d.hex} (${d.percent}%)"></div>`).join('')}
+          </div>
+          <div class="ratio-legend">
+            ${state.proportionData.map((d) => `
+              <div class="ratio-legend-item" data-hex="${d.hex}">
+                <span class="ratio-dot" style="background:${d.hex};"></span>
+                <span class="mono-text">${d.percent}%</span>
+                <span class="panel-sub">${d.hex}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      box.querySelector('#btn-save-prop-pal').onclick = () => {
+        board.palettes.unshift({
+          id: uid(),
+          name: `색상 비중 팔레트`,
+          colors: state.proportionData.map((d) => d.hex)
+        });
+        scheduleBoardSave(false);
+        state.paletteSection = 'palettes';
+        renderPaletteSheet();
+        showToast('비중 팔레트를 저장했습니다.');
+      };
+      box.querySelectorAll('[data-hex]').forEach((el) => {
+        el.onclick = () => {
+          sketchEngine.color = el.dataset.hex;
+          document.getElementById('brush-color-input').value = el.dataset.hex;
+          navigator.clipboard?.writeText(el.dataset.hex).catch(() => {});
+          showToast(`${el.dataset.hex} 선택 & HEX 복사됨`);
+        };
+      });
+    };
+
+    palBody.querySelector('#btn-run-prop').onclick = async () => {
+      const targets = state.selectedIds.size > 0
+        ? board.items.filter((i) => state.selectedIds.has(i.id))
+        : board.items;
+      if (!targets.length) return;
+      state.proportionData = await analyzeColorProportionsFromDataURLs(targets.map((t) => t.src), state.proportionClusterCount);
+      renderPropResults();
+    };
+
+    renderPropResults();
   } else {
+    // Perceptual OKLCH Harmonies & 5-Step Painterly Light/Shadow Ramps
     const base = sketchEngine.color;
     const lum = luminancePercent(base);
     const h = computeHarmonies(base);
-    const rows = [
-      ['따뜻한 빛 → 차가운 그림자 (햇빛·야외)', h.warmLight],
-      ['차가운 빛 → 따뜻한 그림자 (달빛·실내)', h.coolLight],
+
+    const ramps = [
+      ['자연 태양광 (따뜻한 빛 · 푸른 하늘 그림자)', h.sunlightRamp],
+      ['달빛 · 흐린 날 (차가운 광원 · 차분한 그림자)', h.moonlightRamp],
+      ['노을 · 판타지 역광 (황금빛 · 자줏빛 어둠)', h.sunsetRamp]
+    ];
+
+    const harmonies = [
       ['보색 (Complementary)', h.complementary],
       ['유사색 (Analogous)', h.analogous],
       ['삼원색 (Triadic)', h.triadic],
@@ -1361,46 +1825,77 @@ function renderPaletteSheet() {
       <div class="panel-card">
         <div class="panel-row">
           <div style="display:flex;align-items:center;gap:10px;">
-            <div style="width:44px;height:44px;border-radius:10px;background:${base};border:1px solid rgba(255,255,255,0.35);"></div>
+            <input id="harm-base-picker" type="color" class="color-well" style="width:42px;height:42px;" value="${base}" />
             <div>
               <div class="mono-text">${base}</div>
-              <div class="panel-sub">인지 명도(Value): ${lum}%</div>
+              <div class="panel-sub">지각 명도(L*): ${lum}% · 색상을 눌러 기준색 변경 가능</div>
             </div>
           </div>
           <button id="harm-copy" class="secondary-btn">HEX 복사</button>
         </div>
       </div>
-      ${rows.map(([title, cols], idx) => `
+
+      ${ramps.map(([title, steps], idx) => `
+        <div class="panel-card">
+          <div class="panel-row">
+            <span class="panel-title">${title}</span>
+            <button class="mini-btn" data-save-ramp="${idx}">팔레트 저장</button>
+          </div>
+          <div class="harmony-ramp">
+            ${steps.map((st) => `
+              <div class="ramp-step">
+                <button class="ramp-swatch" data-hex="${st.hex}" style="background:${st.hex};">${luminancePercent(st.hex)}%</button>
+                <span class="ramp-label">${st.label}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `).join('')}
+
+      ${harmonies.map(([title, cols], idx) => `
         <div class="panel-card">
           <div class="panel-row">
             <span class="panel-title">${title}</span>
             <button class="mini-btn" data-save-harm="${idx}">팔레트 저장</button>
           </div>
           <div class="swatch-grid">
-            ${cols.map((hex) => `<button class="swatch-tile" data-hex="${hex}" style="background:${hex};">${luminancePercent(hex)}%</button>`).join('')}
+            ${cols.map((hex) => `<button class="swatch-tile" data-hex="${hex}" style="background:${hex};">${hex}<br/>L${luminancePercent(hex)}%</button>`).join('')}
           </div>
         </div>
       `).join('')}
     `;
 
+    palBody.querySelector('#harm-base-picker').oninput = (e) => {
+      sketchEngine.color = e.target.value.toUpperCase();
+      document.getElementById('brush-color-input').value = sketchEngine.color;
+      renderPaletteSheet();
+    };
     palBody.querySelector('#harm-copy').onclick = () => {
       navigator.clipboard?.writeText(base).catch(() => {});
       showToast(`${base} 복사됨`);
     };
+    palBody.querySelectorAll('[data-save-ramp]').forEach((b) => {
+      b.onclick = () => {
+        const [title, steps] = ramps[Number(b.dataset.saveRamp)];
+        board.palettes.unshift({ id: uid(), name: title, colors: steps.map((s) => s.hex) });
+        scheduleBoardSave(false);
+        showToast('명암·그림자 팔레트를 저장했습니다.');
+      };
+    });
     palBody.querySelectorAll('[data-save-harm]').forEach((b) => {
       b.onclick = () => {
-        const [title, cols] = rows[Number(b.dataset.saveHarm)];
+        const [title, cols] = harmonies[Number(b.dataset.saveHarm)];
         board.palettes.unshift({ id: uid(), name: title, colors: cols });
         scheduleBoardSave(false);
-        showToast('조화 팔레트를 저장했습니다.');
+        showToast('색채 조화 팔레트를 저장했습니다.');
       };
     });
     palBody.querySelectorAll('[data-hex]').forEach((sb) => {
       sb.onclick = () => {
         sketchEngine.color = sb.dataset.hex;
         document.getElementById('brush-color-input').value = sb.dataset.hex;
-        showToast(`${sb.dataset.hex} 선택됨`);
-        renderPaletteSheet();
+        navigator.clipboard?.writeText(sb.dataset.hex).catch(() => {});
+        showToast(`${sb.dataset.hex} 브러시 적용 & HEX 복사됨`);
       };
     });
   }
@@ -1538,6 +2033,15 @@ function sliderHtml(id, label, min, max, step, val, unit) {
       <span class="slider-val" id="${id}-val">${formatted}${unit}</span>
     </div>
   `;
+}
+
+function syncSliderDisplay(container, id, val, unit) {
+  const input = container.querySelector('#' + id);
+  const readout = container.querySelector('#' + id + '-val');
+  if (!input) return;
+  input.value = val;
+  const step = Number(input.step) || 1;
+  if (readout) readout.textContent = (step < 1 ? Number(val).toFixed(1) : Math.round(val)) + unit;
 }
 
 function bindSlider(container, id, onChange, unit) {

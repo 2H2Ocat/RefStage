@@ -1,4 +1,4 @@
-// Infinite Canvas (Pure Black + White Dot Grid), Card Rendering (Filters/Crop/Flip/Grid), Sticky Notes, Proportion Ruler & Protractor
+// Infinite Canvas (Pure Black + White Dot Grid), Smooth Non-Destructive Drag, Z-Index & Lock, Sheet Auto-Lift, and Measurement Suite (Ruler / Proportion / Protractor)
 import { rgbToHex, luminancePercent } from './palette.js';
 
 export class InfiniteCanvasController {
@@ -9,8 +9,8 @@ export class InfiniteCanvasController {
     this.imagesLayer = opts.imagesLayer;
     this.notesLayer = opts.notesLayer;
     this.drawCaptureLayer = opts.drawCaptureLayer;
-    this.rulerSvg = opts.rulerSvg;
-    this.rulerHud = opts.rulerHud;
+    this.measureSvg = opts.measureSvg;
+    this.measureHud = opts.measureHud;
     this.loupeEl = opts.loupeEl;
     this.emptyHintEl = opts.emptyHintEl;
     this.sketch = opts.sketch;
@@ -27,22 +27,35 @@ export class InfiniteCanvasController {
     this.onEditLinked3D = opts.onEditLinked3D;
     this.onExternalFilesDropped = opts.onExternalFilesDropped;
 
-    this.processedCache = new Map(); // cacheKey -> { dataUrl, imgEl }
+    this.processedCache = new Map();
     this.activePointers = new Map();
     this.pinchStart = null;
     this.panStart = null;
     this.isDrawing = false;
     this.lastDrawWorld = null;
 
-    // Proportion Ruler State (screen space)
-    this.rulerA = { x: 80, y: 170 };
-    this.rulerB = { x: 80, y: 255 };
-    this.rulerSegments = 8;
-    this.draggingRulerHandle = null;
+    // Temporary vertical lift offset so bottom editing sheets don't cover the selected image
+    this.sheetLiftX = 0;
+    this.sheetLiftY = 0;
+
+    // Measurement Tool Suite State ('ruler' | 'proportion' | 'protractor')
+    this.measureMode = 'ruler';
+    this.proportionCompareMode = false; // false = 등신 눈금, true = A:B 두 선분 비교
+    this.rulerA = { x: 70, y: 200 };
+    this.rulerB = { x: 250, y: 200 };
+    this.propA1 = { x: 90, y: 150 };
+    this.propA2 = { x: 90, y: 220 };
+    this.propB1 = { x: 190, y: 150 };
+    this.propB2 = { x: 190, y: 263 };
+    this.propSegments = 8;
+    this.protVertex = { x: 160, y: 270 };
+    this.protArmA = { x: 275, y: 270 };
+    this.protArmB = { x: 235, y: 155 };
+    this.draggingMeasureHandle = null;
 
     this.bindViewportEvents();
     this.bindDrawEvents();
-    this.bindRulerEvents();
+    this.bindMeasureEvents();
     this.bindExternalDrop();
 
     window.addEventListener('resize', () => this.drawDotGrid());
@@ -52,29 +65,65 @@ export class InfiniteCanvasController {
     this.processedCache.clear();
   }
 
+  /** Smoothly lift canvas when bottom sheet opens so the selected item sits right in the visible upper area */
+  liftCanvasForItem(item, sheetHeightRatio = 0.54) {
+    const board = this.getBoard();
+    if (!board || !item) return;
+    const vh = this.viewportEl.clientHeight || window.innerHeight;
+    const vw = this.viewportEl.clientWidth || window.innerWidth;
+    const topBarH = 48;
+    const visibleHeight = vh * (1 - sheetHeightRatio) - topBarH;
+    const targetScreenY = topBarH + Math.max(60, visibleHeight * 0.5);
+    const targetScreenX = vw * 0.5;
+
+    const { x, y, scale } = board.viewport;
+    const curScreenY = item.y * scale + y;
+    const curScreenX = board.isGlobalFlipH ? (vw - (item.x * scale + x)) : (item.x * scale + x);
+
+    this.sheetLiftY = targetScreenY - curScreenY;
+    this.sheetLiftX = (targetScreenX - curScreenX) * (board.isGlobalFlipH ? -1 : 1);
+
+    this.worldLayer.classList.add('smooth-lift');
+    this.updateViewportTransform();
+    setTimeout(() => this.worldLayer.classList.remove('smooth-lift'), 320);
+  }
+
+  restoreCanvasLift() {
+    if (this.sheetLiftX === 0 && this.sheetLiftY === 0) return;
+    this.sheetLiftX = 0;
+    this.sheetLiftY = 0;
+    this.worldLayer.classList.add('smooth-lift');
+    this.updateViewportTransform();
+    setTimeout(() => this.worldLayer.classList.remove('smooth-lift'), 320);
+  }
+
   screenToWorld(sx, sy) {
     const board = this.getBoard();
     if (!board) return { x: sx, y: sy };
     const rect = this.viewportEl.getBoundingClientRect();
     const localX = sx - rect.left;
     const localY = sy - rect.top;
-    const { x, y, scale } = board.viewport;
+    const effX = board.viewport.x + this.sheetLiftX;
+    const effY = board.viewport.y + this.sheetLiftY;
+    const scale = board.viewport.scale;
     if (board.isGlobalFlipH) {
       const flippedX = rect.width - localX;
-      return { x: (flippedX - x) / scale, y: (localY - y) / scale };
+      return { x: (flippedX - effX) / scale, y: (localY - effY) / scale };
     }
-    return { x: (localX - x) / scale, y: (localY - y) / scale };
+    return { x: (localX - effX) / scale, y: (localY - effY) / scale };
   }
 
   updateViewportTransform() {
     const board = this.getBoard();
     if (!board) return;
-    const { x, y, scale } = board.viewport;
+    const effX = board.viewport.x + this.sheetLiftX;
+    const effY = board.viewport.y + this.sheetLiftY;
+    const scale = board.viewport.scale;
     if (board.isGlobalFlipH) {
       const w = this.viewportEl.clientWidth || 360;
-      this.worldLayer.style.transform = `translate(${w - x}px, ${y}px) scale(${-scale}, ${scale})`;
+      this.worldLayer.style.transform = `translate(${w - effX}px, ${effY}px) scale(${-scale}, ${scale})`;
     } else {
-      this.worldLayer.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+      this.worldLayer.style.transform = `translate(${effX}px, ${effY}px) scale(${scale})`;
     }
     this.drawDotGrid();
   }
@@ -91,16 +140,14 @@ export class InfiniteCanvasController {
     }
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Pure black infinite canvas background
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, w, h);
 
     const vp = board ? board.viewport : { x: 0, y: 0, scale: 1 };
     const step = Math.max(18, 30 * vp.scale);
-    const offX = ((vp.x % step) + step) % step;
-    const offY = ((vp.y % step) + step) % step;
+    const offX = (((vp.x + this.sheetLiftX) % step) + step) % step;
+    const offY = (((vp.y + this.sheetLiftY) % step) + step) % step;
 
-    // Crisp white dot grid
     ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
     for (let x = offX; x < w; x += step) {
       for (let y = offY; y < h; y += step) {
@@ -109,7 +156,20 @@ export class InfiniteCanvasController {
     }
   }
 
-  /** Renders item with non-destructive crop, grayscale, posterize, and flip baked in (used for display AND Procreate drag) */
+  updateEmptyHint() {
+    const board = this.getBoard();
+    const mode = this.getToolMode();
+    const hasAnything = Boolean(
+      board && (
+        board.items.length > 0 ||
+        (board.notes && board.notes.length > 0) ||
+        this.sketch.hasInk ||
+        mode !== 'arrange'
+      )
+    );
+    this.emptyHintEl.classList.toggle('hidden', hasAnything);
+  }
+
   async getProcessedImageDataURL(item, globalGray) {
     const effGray = Boolean(item.isGrayscale || globalGray);
     const crop = item.crop || { x: 0, y: 0, w: 1, h: 1 };
@@ -175,44 +235,86 @@ export class InfiniteCanvasController {
     return entry;
   }
 
+  /** Lightweight DOM selection/zIndex sync WITHOUT destroying active dragged card DOM nodes! */
+  syncCardSelectionDOM() {
+    const board = this.getBoard();
+    if (!board) return;
+    const selectedIds = this.getSelectedIds();
+    const selectedArr = [...selectedIds];
+    const mode = this.getToolMode();
+    const multi = this.getMultiSelect();
+
+    for (const cardEl of this.imagesLayer.querySelectorAll('.canvas-card')) {
+      const id = cardEl.dataset.id;
+      const item = board.items.find((it) => it.id === id);
+      if (!item) continue;
+
+      const isSelected = selectedIds.has(id);
+      cardEl.classList.toggle('selected', isSelected);
+      cardEl.classList.toggle('locked-card', Boolean(item.isLocked));
+      cardEl.style.zIndex = String(Math.min(190000, Math.max(1, Math.round(item.zIndex || 1))));
+
+      // Multi-select order badge
+      let orderBadge = cardEl.querySelector('.card-select-order');
+      if (multi && isSelected) {
+        if (!orderBadge) {
+          orderBadge = document.createElement('span');
+          orderBadge.className = 'card-select-order';
+          cardEl.appendChild(orderBadge);
+        }
+        orderBadge.textContent = String(selectedArr.indexOf(id) + 1);
+      } else if (orderBadge) {
+        orderBadge.remove();
+      }
+
+      // Resize handle
+      let handle = cardEl.querySelector('.resize-handle');
+      if (isSelected && mode === 'arrange' && !item.isLocked && !multi) {
+        if (!handle) {
+          handle = document.createElement('div');
+          handle.className = 'resize-handle';
+          this.bindResizeHandle(handle, item, cardEl);
+          cardEl.appendChild(handle);
+        }
+      } else if (handle) {
+        handle.remove();
+      }
+    }
+  }
+
   renderAll() {
     const board = this.getBoard();
     if (!board) return;
 
     this.updateViewportTransform();
-    this.emptyHintEl.classList.toggle('hidden', board.items.length > 0);
+    this.updateEmptyHint();
 
-    // Annotations / Sketch Layer visibility
     const sketchEl = this.sketch.canvas;
     sketchEl.style.display = board.showAnnotations ? 'block' : 'none';
     this.notesLayer.style.display = board.showAnnotations ? 'block' : 'none';
 
-    // Capture layer visibility for Drawing/Eyedropper
     const mode = this.getToolMode();
     const captureOn = mode === 'brush' || mode === 'smudge' || mode === 'eraser' || mode === 'eyedropper';
     this.drawCaptureLayer.classList.toggle('hidden', !captureOn);
 
-    // Ruler overlay
-    const rulerOn = mode === 'ruler';
-    this.rulerSvg.classList.toggle('hidden', !rulerOn);
-    this.rulerHud.classList.toggle('hidden', !rulerOn);
-    if (rulerOn) this.renderRuler();
+    const measureOn = mode === 'measure';
+    this.measureSvg.classList.toggle('hidden', !measureOn);
+    this.measureHud.classList.toggle('hidden', !measureOn);
+    if (measureOn) this.renderMeasureTool();
 
-    // Render Reference Image Cards
-    const selectedIds = this.getSelectedIds();
     this.imagesLayer.innerHTML = '';
     const sorted = [...board.items].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
 
     for (const item of sorted) {
-      const isSelected = selectedIds.has(item.id);
       const card = document.createElement('div');
-      card.className = 'canvas-card' + (isSelected ? ' selected' : '');
+      card.className = 'canvas-card';
       card.dataset.id = item.id;
       card.style.left = (item.x - item.width * 0.5) + 'px';
       card.style.top = (item.y - item.height * 0.5) + 'px';
       card.style.width = item.width + 'px';
       card.style.height = item.height + 'px';
       card.style.transform = `rotate(${item.rotation || 0}deg)`;
+      card.style.zIndex = String(Math.min(190000, Math.max(1, Math.round(item.zIndex || 1))));
 
       const img = document.createElement('img');
       img.className = 'card-img';
@@ -220,19 +322,16 @@ export class InfiniteCanvasController {
       img.src = item.src;
       card.appendChild(img);
 
-      // Apply async filtered/cropped rendering cleanly
       this.getProcessedImageDataURL(item, board.isGlobalGrayscale).then((res) => {
         if (img.isConnected && res.dataUrl !== img.src) {
           img.src = res.dataUrl;
         }
       });
 
-      // Grid Overlay
       if (item.gridMode && item.gridMode !== 'none') {
         card.appendChild(this.createGridOverlaySvg(item.gridMode, item.gridDivisions || 4));
       }
 
-      // Badges (Lock / Live 3D Re-edit)
       if (item.isLocked || item.linked3DScene) {
         const badges = document.createElement('div');
         badges.className = 'card-badges';
@@ -256,19 +355,12 @@ export class InfiniteCanvasController {
         card.appendChild(badges);
       }
 
-      // Resize Handle when selected & unlocked
-      if (isSelected && mode === 'arrange' && !item.isLocked) {
-        const handle = document.createElement('div');
-        handle.className = 'resize-handle';
-        this.bindResizeHandle(handle, item, card);
-        card.appendChild(handle);
-      }
-
       this.bindCardPointerEvents(card, item);
       this.imagesLayer.appendChild(card);
     }
 
-    // Render Sticky Notes
+    this.syncCardSelectionDOM();
+
     this.notesLayer.innerHTML = '';
     for (const note of board.notes || []) {
       this.notesLayer.appendChild(this.createStickyNoteElement(note));
@@ -329,6 +421,8 @@ export class InfiniteCanvasController {
       lastTapTime = now;
 
       const board = this.getBoard();
+      if (!board) return;
+
       const selected = new Set(this.getSelectedIds());
       if (this.getMultiSelect()) {
         if (selected.has(item.id)) selected.delete(item.id);
@@ -336,13 +430,21 @@ export class InfiniteCanvasController {
       } else {
         selected.clear();
         selected.add(item.id);
-        const maxZ = Math.max(0, ...board.items.map((it) => it.zIndex || 0));
-        item.zIndex = maxZ + 1;
+        // Bring last touched item to front UNLESS it is locked!
+        if (!item.isLocked) {
+          const maxZ = Math.max(1, ...board.items.map((it) => it.zIndex || 1));
+          item.zIndex = maxZ + 1;
+        }
       }
-      this.onSelectionChange(selected);
 
-      if (item.isLocked) return;
+      // IMPORTANT: Update selection WITHOUT destroying cardEl so pointer drag stays 100% alive!
+      this.onSelectionChange(selected, /* skipFullRender */ true);
+      this.syncCardSelectionDOM();
 
+      // Locked items cannot be dragged!
+      if (item.isLocked || this.getMultiSelect()) return;
+
+      const pointerId = e.pointerId;
       const startClientX = e.clientX;
       const startClientY = e.clientY;
       const origX = item.x;
@@ -351,57 +453,70 @@ export class InfiniteCanvasController {
       const flipSign = board.isGlobalFlipH ? -1 : 1;
       let moved = false;
 
-      cardEl.setPointerCapture(e.pointerId);
+      try { cardEl.setPointerCapture(pointerId); } catch {}
+
       const onMove = (ev) => {
+        if (ev.pointerId !== pointerId) return;
         const dx = ((ev.clientX - startClientX) / scale) * flipSign;
         const dy = (ev.clientY - startClientY) / scale;
-        if (Math.hypot(dx, dy) > 2) moved = true;
+        if (Math.hypot(dx, dy) > 1.5) moved = true;
         item.x = origX + dx;
         item.y = origY + dy;
         cardEl.style.left = (item.x - item.width * 0.5) + 'px';
         cardEl.style.top = (item.y - item.height * 0.5) + 'px';
       };
-      const onUp = () => {
-        cardEl.removeEventListener('pointermove', onMove);
-        cardEl.removeEventListener('pointerup', onUp);
-        cardEl.removeEventListener('pointercancel', onUp);
-        if (moved) this.onBoardMutated(false);
+
+      const onUp = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        this.onBoardMutated(false);
+        if (moved) {
+          // Persist new position & zIndex quietly
+        }
       };
-      cardEl.addEventListener('pointermove', onMove);
-      cardEl.addEventListener('pointerup', onUp);
-      cardEl.addEventListener('pointercancel', onUp);
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     });
   }
 
   bindResizeHandle(handleEl, item, cardEl) {
     handleEl.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      if (item.isLocked) return;
+      const pointerId = e.pointerId;
       const board = this.getBoard();
       const scale = board.viewport.scale || 1;
       const startX = e.clientX;
       const startW = item.width;
       const ratio = item.width / Math.max(1, item.height);
 
-      handleEl.setPointerCapture(e.pointerId);
+      try { handleEl.setPointerCapture(pointerId); } catch {}
+
       const onMove = (ev) => {
+        if (ev.pointerId !== pointerId) return;
         const dx = (ev.clientX - startX) / scale;
-        const newW = Math.max(70, Math.min(900, startW + dx));
+        const newW = Math.max(60, Math.min(1100, startW + dx));
         item.width = newW;
-        item.height = newW / Math.max(0.2, ratio);
+        item.height = newW / Math.max(0.15, ratio);
         cardEl.style.width = item.width + 'px';
         cardEl.style.height = item.height + 'px';
         cardEl.style.left = (item.x - item.width * 0.5) + 'px';
         cardEl.style.top = (item.y - item.height * 0.5) + 'px';
       };
-      const onUp = () => {
-        handleEl.removeEventListener('pointermove', onMove);
-        handleEl.removeEventListener('pointerup', onUp);
-        handleEl.removeEventListener('pointercancel', onUp);
+      const onUp = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
         this.onBoardMutated(false);
       };
-      handleEl.addEventListener('pointermove', onMove);
-      handleEl.addEventListener('pointerup', onUp);
-      handleEl.addEventListener('pointercancel', onUp);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     });
   }
 
@@ -437,24 +552,27 @@ export class InfiniteCanvasController {
 
     head.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      const pointerId = e.pointerId;
       const board = this.getBoard();
       const scale = board.viewport.scale || 1;
       const sx = e.clientX, sy = e.clientY;
       const ox = note.x, oy = note.y;
-      head.setPointerCapture(e.pointerId);
+      try { head.setPointerCapture(pointerId); } catch {}
       const onMove = (ev) => {
+        if (ev.pointerId !== pointerId) return;
         note.x = ox + (ev.clientX - sx) / scale;
         note.y = oy + (ev.clientY - sy) / scale;
         el.style.left = (note.x - 78) + 'px';
         el.style.top = (note.y - 40) + 'px';
       };
-      const onUp = () => {
-        head.removeEventListener('pointermove', onMove);
-        head.removeEventListener('pointerup', onUp);
+      const onUp = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
         this.onBoardMutated(false);
       };
-      head.addEventListener('pointermove', onMove);
-      head.addEventListener('pointerup', onUp);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
     });
 
     el.appendChild(head);
@@ -469,8 +587,10 @@ export class InfiniteCanvasController {
 
     vpEl.addEventListener('pointerdown', (e) => {
       if (this.getToolMode() !== 'arrange') return;
+      if (e.target.closest('.canvas-card') || e.target.closest('.sticky-note')) return;
+
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      vpEl.setPointerCapture(e.pointerId);
+      try { vpEl.setPointerCapture(e.pointerId); } catch {}
 
       const board = this.getBoard();
       if (!board) return;
@@ -511,7 +631,7 @@ export class InfiniteCanvasController {
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const midX = (pts[0].x + pts[1].x) * 0.5;
         const midY = (pts[0].y + pts[1].y) * 0.5;
-        const nextScale = Math.max(0.2, Math.min(4.0, this.pinchStart.scale * (dist / this.pinchStart.dist)));
+        const nextScale = Math.max(0.2, Math.min(4.5, this.pinchStart.scale * (dist / this.pinchStart.dist)));
         const factor = nextScale / this.pinchStart.scale;
         board.viewport.scale = nextScale;
         board.viewport.x = midX - (this.pinchStart.midX - this.pinchStart.vx) * factor;
@@ -532,7 +652,8 @@ export class InfiniteCanvasController {
       this.activePointers.delete(e.pointerId);
       if (this.activePointers.size === 0) {
         if (this.panStart && !this.panStart.moved && !this.getMultiSelect()) {
-          this.onSelectionChange(new Set());
+          this.onSelectionChange(new Set(), true);
+          this.syncCardSelectionDOM();
         } else if (this.panStart?.moved || this.pinchStart) {
           this.onBoardMutated(false);
         }
@@ -543,13 +664,12 @@ export class InfiniteCanvasController {
     vpEl.addEventListener('pointerup', endPtr);
     vpEl.addEventListener('pointercancel', endPtr);
 
-    // Desktop trackpad / mouse wheel zoom support
     vpEl.addEventListener('wheel', (e) => {
       e.preventDefault();
       const board = this.getBoard();
       if (!board) return;
       const factor = e.deltaY < 0 ? 1.1 : 0.91;
-      const next = Math.max(0.2, Math.min(4.0, board.viewport.scale * factor));
+      const next = Math.max(0.2, Math.min(4.5, board.viewport.scale * factor));
       const ratio = next / board.viewport.scale;
       board.viewport.scale = next;
       board.viewport.x = e.clientX - (e.clientX - board.viewport.x) * ratio;
@@ -566,7 +686,7 @@ export class InfiniteCanvasController {
 
     layer.addEventListener('pointerdown', async (e) => {
       const mode = this.getToolMode();
-      layer.setPointerCapture(e.pointerId);
+      try { layer.setPointerCapture(e.pointerId); } catch {}
       const wpt = this.screenToWorld(e.clientX, e.clientY);
 
       if (mode === 'eyedropper') {
@@ -577,8 +697,10 @@ export class InfiniteCanvasController {
       if (mode === 'brush' || mode === 'smudge' || mode === 'eraser') {
         this.isDrawing = true;
         this.sketch.pushUndo();
+        this.sketch.beginStroke(wpt, mode);
         this.lastDrawWorld = wpt;
-        this.sketch.drawSegment(wpt, wpt, mode, e.pressure || 0.85);
+        this.sketch.drawSegment(wpt, wpt, mode, e.pressure, e.pointerType);
+        this.updateEmptyHint();
       }
     });
 
@@ -592,8 +714,12 @@ export class InfiniteCanvasController {
       }
 
       if (this.isDrawing && this.lastDrawWorld) {
-        this.sketch.drawSegment(this.lastDrawWorld, wpt, mode, e.pressure || 0.85);
-        this.lastDrawWorld = wpt;
+        const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+        for (const ev of events.length ? events : [e]) {
+          const pt = this.screenToWorld(ev.clientX, ev.clientY);
+          this.sketch.drawSegment(this.lastDrawWorld, pt, mode, ev.pressure, ev.pointerType);
+          this.lastDrawWorld = pt;
+        }
       }
     });
 
@@ -606,6 +732,7 @@ export class InfiniteCanvasController {
       if (this.isDrawing) {
         this.isDrawing = false;
         this.lastDrawWorld = null;
+        this.updateEmptyHint();
         this.onSketchEnded();
       }
     };
@@ -672,64 +799,108 @@ export class InfiniteCanvasController {
     });
   }
 
-  // --- Proportion Ruler & Protractor Overlay ---
+  // --- Measurement Tool Suite: 1) Straight Ruler, 2) Proportion / Head-Units & A:B Ratio, 3) 3-Point Protractor ---
 
-  bindRulerEvents() {
-    const svg = this.rulerSvg;
+  bindMeasureEvents() {
+    document.querySelectorAll('[data-mtool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.measureMode = btn.dataset.mtool;
+        document.querySelectorAll('[data-mtool]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderMeasureTool();
+      });
+    });
+
+    const svg = this.measureSvg;
     svg.addEventListener('pointerdown', (e) => {
       const r = svg.getBoundingClientRect();
       const x = e.clientX - r.left;
       const y = e.clientY - r.top;
-      const dA = Math.hypot(x - this.rulerA.x, y - this.rulerA.y);
-      const dB = Math.hypot(x - this.rulerB.x, y - this.rulerB.y);
-      if (dA < 32) this.draggingRulerHandle = 'A';
-      else if (dB < 32) this.draggingRulerHandle = 'B';
-      else this.draggingRulerHandle = null;
-      if (this.draggingRulerHandle) svg.setPointerCapture(e.pointerId);
+
+      const candidates = this.getActiveMeasureHandles();
+      let bestKey = null;
+      let bestDist = 36;
+      for (const [key, pt] of candidates) {
+        const d = Math.hypot(x - pt.x, y - pt.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestKey = key;
+        }
+      }
+
+      // Also allow dragging the whole ruler body if grabbed near midpoint
+      if (!bestKey && this.measureMode === 'ruler') {
+        const midX = (this.rulerA.x + this.rulerB.x) * 0.5;
+        const midY = (this.rulerA.y + this.rulerB.y) * 0.5;
+        if (Math.hypot(x - midX, y - midY) < 36) {
+          bestKey = 'rulerBody';
+          this._rulerBodyStart = { x, y, ax: this.rulerA.x, ay: this.rulerA.y, bx: this.rulerB.x, by: this.rulerB.y };
+        }
+      }
+
+      this.draggingMeasureHandle = bestKey;
+      if (bestKey) {
+        try { svg.setPointerCapture(e.pointerId); } catch {}
+      }
     });
 
     svg.addEventListener('pointermove', (e) => {
-      if (!this.draggingRulerHandle) return;
+      if (!this.draggingMeasureHandle) return;
       const r = svg.getBoundingClientRect();
-      const x = e.clientX - r.left;
-      const y = e.clientY - r.top;
-      if (this.draggingRulerHandle === 'A') this.rulerA = { x, y };
-      else this.rulerB = { x, y };
-      this.renderRuler();
+      const x = Math.max(12, Math.min(r.width - 12, e.clientX - r.left));
+      const y = Math.max(54, Math.min(r.height - 90, e.clientY - r.top));
+      const k = this.draggingMeasureHandle;
+
+      if (k === 'rulerA') this.rulerA = { x, y };
+      else if (k === 'rulerB') this.rulerB = { x, y };
+      else if (k === 'rulerBody' && this._rulerBodyStart) {
+        const dx = x - this._rulerBodyStart.x;
+        const dy = y - this._rulerBodyStart.y;
+        this.rulerA = { x: this._rulerBodyStart.ax + dx, y: this._rulerBodyStart.ay + dy };
+        this.rulerB = { x: this._rulerBodyStart.bx + dx, y: this._rulerBodyStart.by + dy };
+      } else if (k === 'propA1') this.propA1 = { x, y };
+      else if (k === 'propA2') this.propA2 = { x, y };
+      else if (k === 'propB1') this.propB1 = { x, y };
+      else if (k === 'propB2') this.propB2 = { x, y };
+      else if (k === 'protV') {
+        const dx = x - this.protVertex.x;
+        const dy = y - this.protVertex.y;
+        this.protVertex = { x, y };
+        this.protArmA = { x: this.protArmA.x + dx, y: this.protArmA.y + dy };
+        this.protArmB = { x: this.protArmB.x + dx, y: this.protArmB.y + dy };
+      } else if (k === 'protA') this.protArmA = { x, y };
+      else if (k === 'protB') this.protArmB = { x, y };
+
+      this.renderMeasureTool();
     });
 
-    const endRuler = () => { this.draggingRulerHandle = null; };
-    svg.addEventListener('pointerup', endRuler);
-    svg.addEventListener('pointercancel', endRuler);
-
-    document.getElementById('ruler-seg-minus').onclick = () => {
-      this.rulerSegments = Math.max(2, this.rulerSegments - 1);
-      this.renderRuler();
-    };
-    document.getElementById('ruler-seg-plus').onclick = () => {
-      this.rulerSegments = Math.min(10, this.rulerSegments + 1);
-      this.renderRuler();
-    };
+    const endM = () => { this.draggingMeasureHandle = null; };
+    svg.addEventListener('pointerup', endM);
+    svg.addEventListener('pointercancel', endM);
   }
 
-  renderRuler() {
-    const svg = this.rulerSvg;
+  getActiveMeasureHandles() {
+    if (this.measureMode === 'ruler') {
+      return [['rulerA', this.rulerA], ['rulerB', this.rulerB]];
+    }
+    if (this.measureMode === 'proportion') {
+      const list = [['propA1', this.propA1], ['propA2', this.propA2]];
+      if (this.proportionCompareMode) {
+        list.push(['propB1', this.propB1], ['propB2', this.propB2]);
+      }
+      return list;
+    }
+    return [['protV', this.protVertex], ['protA', this.protArmA], ['protB', this.protArmB]];
+  }
+
+  renderMeasureTool() {
+    const svg = this.measureSvg;
+    const readout = document.getElementById('measure-readout');
+    const extra = document.getElementById('measure-extra-controls');
     const ns = 'http://www.w3.org/2000/svg';
     svg.innerHTML = '';
+    extra.innerHTML = '';
 
-    const a = this.rulerA;
-    const b = this.rulerB;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const dist = Math.max(1, Math.hypot(dx, dy));
-    const nx = -dy / dist;
-    const ny = dx / dist;
-    const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-
-    document.getElementById('ruler-readout').textContent = `각도 ${deg.toFixed(1)}° | 1기준 ${Math.round(dist)}px`;
-    document.getElementById('ruler-seg-count').textContent = String(this.rulerSegments);
-
-    const line = (x1, y1, x2, y2, stroke, width, dash = '') => {
+    const addLine = (x1, y1, x2, y2, stroke, width, dash = '') => {
       const el = document.createElementNS(ns, 'line');
       el.setAttribute('x1', x1); el.setAttribute('y1', y1);
       el.setAttribute('x2', x2); el.setAttribute('y2', y2);
@@ -739,38 +910,197 @@ export class InfiniteCanvasController {
       svg.appendChild(el);
     };
 
-    // Extended proportion line
-    line(a.x, a.y, a.x + dx * this.rulerSegments, a.y + dy * this.rulerSegments, 'rgba(250,204,21,0.85)', '1.5', '5,4');
-    // Unit segment
-    line(a.x, a.y, b.x, b.y, '#f97316', '2.6');
-
-    for (let i = 0; i <= this.rulerSegments; i++) {
-      const px = a.x + dx * i;
-      const py = a.y + dy * i;
-      const len = i <= 1 ? 14 : 9;
-      line(px - nx * len, py - ny * len, px + nx * len, py + ny * len, i <= 1 ? '#f97316' : '#facc15', '1.6');
-    }
-
-    const handle = (pt, label, fill) => {
+    const addHandle = (pt, label, fill) => {
       const g = document.createElementNS(ns, 'g');
       const c = document.createElementNS(ns, 'circle');
       c.setAttribute('cx', pt.x); c.setAttribute('cy', pt.y); c.setAttribute('r', '13');
       c.setAttribute('fill', fill);
+      c.setAttribute('stroke', '#ffffff');
+      c.setAttribute('stroke-width', '1.5');
       const t = document.createElementNS(ns, 'text');
       t.setAttribute('x', pt.x); t.setAttribute('y', pt.y + 4);
       t.setAttribute('text-anchor', 'middle');
-      t.setAttribute('font-size', '11');
-      t.setAttribute('font-weight', '700');
-      t.setAttribute('fill', '#000');
+      t.setAttribute('font-size', '10');
+      t.setAttribute('font-weight', '800');
+      t.setAttribute('fill', '#090a0d');
       t.textContent = label;
       g.appendChild(c); g.appendChild(t);
       svg.appendChild(g);
     };
-    handle(a, '0', '#f97316');
-    handle(b, '1', '#facc15');
+
+    if (this.measureMode === 'ruler') {
+      // 1. Graduated Straight Ruler
+      const a = this.rulerA, b = this.rulerB;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const ux = dx / len, uy = dy / len;
+      const nx = -uy, ny = ux;
+      const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+
+      // Infinite subtle guide line
+      addLine(a.x - ux * 1000, a.y - uy * 1000, b.x + ux * 1000, b.y + uy * 1000, 'rgba(56,189,248,0.22)', '1', '4,4');
+      // Main ruler bar
+      addLine(a.x, a.y, b.x, b.y, '#38bdf8', '3');
+
+      // Graduations every 10px, major every 50px
+      for (let d = 0; d <= len; d += 10) {
+        const px = a.x + ux * d;
+        const py = a.y + uy * d;
+        const isMajor = d % 50 === 0;
+        const tick = isMajor ? 12 : 6;
+        addLine(px, py, px + nx * tick, py + ny * tick, isMajor ? '#fde047' : 'rgba(255,255,255,0.75)', isMajor ? '1.6' : '1');
+      }
+
+      // Midpoint marker
+      const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+      const midDot = document.createElementNS(ns, 'circle');
+      midDot.setAttribute('cx', mx); midDot.setAttribute('cy', my); midDot.setAttribute('r', '5');
+      midDot.setAttribute('fill', '#fde047');
+      svg.appendChild(midDot);
+
+      addHandle(a, 'A', '#38bdf8');
+      addHandle(b, 'B', '#38bdf8');
+
+      readout.textContent = `길이 ${Math.round(len)}px | 기울기 ${deg.toFixed(1)}°`;
+      extra.innerHTML = `
+        <button id="m-snap-h" class="mini-btn">수평 0°</button>
+        <button id="m-snap-v" class="mini-btn">수직 90°</button>
+      `;
+      extra.querySelector('#m-snap-h').onclick = () => {
+        this.rulerB = { x: this.rulerA.x + len, y: this.rulerA.y };
+        this.renderMeasureTool();
+      };
+      extra.querySelector('#m-snap-v').onclick = () => {
+        this.rulerB = { x: this.rulerA.x, y: this.rulerA.y + len };
+        this.renderMeasureTool();
+      };
+    } else if (this.measureMode === 'proportion') {
+      // 2. Proportion / Head-Count & A:B Ratio Comparator
+      const a1 = this.propA1, a2 = this.propA2;
+      const dx = a2.x - a1.x, dy = a2.y - a1.y;
+      const lenA = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / lenA, ny = dx / lenA;
+
+      if (!this.proportionCompareMode) {
+        addLine(a1.x, a1.y, a1.x + dx * this.propSegments, a1.y + dy * this.propSegments, 'rgba(250,204,21,0.85)', '1.6', '5,4');
+        addLine(a1.x, a1.y, a2.x, a2.y, '#f97316', '2.8');
+
+        for (let i = 0; i <= this.propSegments; i++) {
+          const px = a1.x + dx * i, py = a1.y + dy * i;
+          const tLen = i <= 1 ? 14 : 9;
+          addLine(px - nx * tLen, py - ny * tLen, px + nx * tLen, py + ny * tLen, i <= 1 ? '#f97316' : '#facc15', '1.6');
+          if (i >= 1) {
+            const lbl = document.createElementNS(ns, 'text');
+            lbl.setAttribute('x', px + nx * 18);
+            lbl.setAttribute('y', py + ny * 18 + 3);
+            lbl.setAttribute('text-anchor', 'middle');
+            lbl.setAttribute('font-size', '10');
+            lbl.setAttribute('font-weight', '700');
+            lbl.setAttribute('fill', '#fde047');
+            lbl.textContent = `${i}`;
+            svg.appendChild(lbl);
+          }
+        }
+        addHandle(a1, '0', '#f97316');
+        addHandle(a2, '1', '#facc15');
+
+        readout.textContent = `1기준 ${Math.round(lenA)}px × ${this.propSegments}등신`;
+        extra.innerHTML = `
+          <button id="m-seg-dec" class="mini-btn">-</button>
+          <span>${this.propSegments}</span>
+          <button id="m-seg-inc" class="mini-btn">+</button>
+          <button id="m-prop-mode" class="mini-btn">A:B 비교로 전환</button>
+        `;
+        extra.querySelector('#m-seg-dec').onclick = () => { this.propSegments = Math.max(2, this.propSegments - 1); this.renderMeasureTool(); };
+        extra.querySelector('#m-seg-inc').onclick = () => { this.propSegments = Math.min(12, this.propSegments + 1); this.renderMeasureTool(); };
+        extra.querySelector('#m-prop-mode').onclick = () => { this.proportionCompareMode = true; this.renderMeasureTool(); };
+      } else {
+        // A : B Two-segment direct ratio comparison
+        const b1 = this.propB1, b2 = this.propB2;
+        const lenB = Math.max(1, Math.hypot(b2.x - b1.x, b2.y - b1.y));
+        const ratio = lenB / lenA;
+
+        addLine(a1.x, a1.y, a2.x, a2.y, '#f97316', '3');
+        addLine(b1.x, b1.y, b2.x, b2.y, '#38bdf8', '3');
+        addHandle(a1, 'A1', '#f97316');
+        addHandle(a2, 'A2', '#f97316');
+        addHandle(b1, 'B1', '#38bdf8');
+        addHandle(b2, 'B2', '#38bdf8');
+
+        readout.textContent = `A : B = 1 : ${ratio.toFixed(2)} (${Math.round(ratio * 100)}%)`;
+        extra.innerHTML = `<button id="m-prop-mode" class="mini-btn">등신 눈금으로 전환</button>`;
+        extra.querySelector('#m-prop-mode').onclick = () => { this.proportionCompareMode = false; this.renderMeasureTool(); };
+      }
+    } else {
+      // 3. 3-Point Protractor (Vertex O + Arm A + Arm B)
+      const v = this.protVertex;
+      const a = this.protArmA;
+      const b = this.protArmB;
+
+      const angA = Math.atan2(a.y - v.y, a.x - v.x);
+      const angB = Math.atan2(b.y - v.y, b.x - v.x);
+      let diff = ((angB - angA) * 180) / Math.PI;
+      while (diff < -180) diff += 360;
+      while (diff > 180) diff -= 360;
+      const absAngle = Math.abs(diff);
+
+      // Protractor dial circle & degree ticks
+      const dialR = 62;
+      const dial = document.createElementNS(ns, 'circle');
+      dial.setAttribute('cx', v.x); dial.setAttribute('cy', v.y); dial.setAttribute('r', String(dialR));
+      dial.setAttribute('fill', 'rgba(250,204,21,0.08)');
+      dial.setAttribute('stroke', 'rgba(255,255,255,0.28)');
+      dial.setAttribute('stroke-width', '1');
+      svg.appendChild(dial);
+
+      for (let deg = 0; deg < 360; deg += 15) {
+        const rad = (deg * Math.PI) / 180;
+        const inner = deg % 45 === 0 ? dialR - 9 : dialR - 4;
+        addLine(
+          v.x + Math.cos(rad) * inner,
+          v.y + Math.sin(rad) * inner,
+          v.x + Math.cos(rad) * dialR,
+          v.y + Math.sin(rad) * dialR,
+          deg % 90 === 0 ? '#fde047' : 'rgba(255,255,255,0.45)',
+          deg % 45 === 0 ? '1.4' : '0.9'
+        );
+      }
+
+      // Highlighted angle sector arc
+      const arcR = 42;
+      const sweepFlag = diff >= 0 ? 1 : 0;
+      const sx = v.x + Math.cos(angA) * arcR;
+      const sy = v.y + Math.sin(angA) * arcR;
+      const ex = v.x + Math.cos(angB) * arcR;
+      const ey = v.y + Math.sin(angB) * arcR;
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', `M ${v.x} ${v.y} L ${sx} ${sy} A ${arcR} ${arcR} 0 0 ${sweepFlag} ${ex} ${ey} Z`);
+      path.setAttribute('fill', 'rgba(249, 115, 22, 0.28)');
+      path.setAttribute('stroke', '#fb923c');
+      path.setAttribute('stroke-width', '1.8');
+      svg.appendChild(path);
+
+      // Arms
+      addLine(v.x, v.y, a.x, a.y, '#38bdf8', '2.6');
+      addLine(v.x, v.y, b.x, b.y, '#f97316', '2.6');
+
+      addHandle(v, 'O', '#fde047');
+      addHandle(a, 'A', '#38bdf8');
+      addHandle(b, 'B', '#f97316');
+
+      const degA = -((angA * 180) / Math.PI);
+      readout.textContent = `사잇각 ${absAngle.toFixed(1)}° | 기준선 ${degA.toFixed(1)}°`;
+      extra.innerHTML = `<button id="m-prot-90" class="mini-btn">90° 직각</button>`;
+      extra.querySelector('#m-prot-90').onclick = () => {
+        const rA = Math.max(80, Math.hypot(a.x - v.x, a.y - v.y));
+        this.protArmA = { x: v.x + rA, y: v.y };
+        this.protArmB = { x: v.x, y: v.y - rA };
+        this.renderMeasureTool();
+      };
+    }
   }
 
-  // --- External Drag & Drop Receiver (Safari / Photos / Files -> Canvas) ---
+  // --- External Drag & Drop Receiver ---
 
   bindExternalDrop() {
     const vp = this.viewportEl;

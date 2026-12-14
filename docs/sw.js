@@ -1,4 +1,4 @@
-const CACHE_NAME = 'refstage-pwa-v1';
+const CACHE_NAME = 'refstage-pwa-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -31,7 +31,6 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Skip dynamic API calls from aggressive caching
   if (url.hostname.includes('wikimedia.org') || url.hostname.includes('metmuseum.org')) {
     return;
   }

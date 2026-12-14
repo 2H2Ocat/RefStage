@@ -26,12 +26,13 @@
     <!-- Top Minimal Bar (1/3 Split View Optimized) -->
     <header id="top-bar">
       <div class="top-left">
-        <button id="btn-board-menu" class="pill-btn" title="보드 전환">
+        <button id="btn-board-menu" class="pill-btn" title="캔버스 저장·불러오기·관리">
           <span id="active-board-name">메인 레퍼런스 보드</span>
           <svg class="ico-xs" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
       </div>
       <div class="top-right">
+        <button id="btn-quick-multiselect" class="pill-btn compact-pill" title="여러 사진 선택 후 팔레트 추출">다중선택</button>
         <button id="btn-global-gray" class="icon-btn" title="전체 명도(흑백) 체크">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
         </button>
@@ -59,15 +60,17 @@
       <button class="pop-item" data-arrange="row">가로 한 줄 정렬</button>
       <button class="pop-item" data-arrange="column">세로 한 줄 정렬</button>
       <div class="pop-sep"></div>
-      <button class="pop-item" id="act-toggle-multiselect">다중 선택 모드: 꺼짐</button>
       <button class="pop-item" id="act-toggle-global-flip">전체 좌우 반전: 꺼짐</button>
       <button class="pop-item" id="act-toggle-annotations">스케치·메모 표시: 켜짐</button>
-      <button class="pop-item" id="act-reset-view">캔버스 위치 초기화</button>
+      <button class="pop-item" id="act-reset-view">캔버스 시점 초기화</button>
+      <div class="pop-sep"></div>
+      <button class="pop-item danger" id="act-clear-board">현재 캔버스 전체 비우기</button>
     </div>
 
     <!-- Hidden File Inputs -->
     <input id="input-folder" type="file" webkitdirectory directory multiple accept="image/*" hidden />
     <input id="input-photos" type="file" multiple accept="image/*" hidden />
+    <input id="input-board-json" type="file" accept=".json,application/json" hidden />
 
     <!-- Toast Notification -->
     <div id="toast" class="hidden"></div>
@@ -82,15 +85,17 @@
       </div>
       <!-- Pointer Capture Layer for Drawing / Smudge / Eyedropper -->
       <div id="draw-capture-layer" class="hidden"></div>
-      <!-- Ruler & Protractor Overlay -->
-      <svg id="ruler-overlay" class="hidden"></svg>
-      <div id="ruler-hud" class="hidden">
-        <span id="ruler-readout">각도 0.0° | 1기준 80px</span>
-        <div class="ruler-steps">
-          <span>등신</span>
-          <button id="ruler-seg-minus" class="mini-btn">-</button>
-          <span id="ruler-seg-count">8</span>
-          <button id="ruler-seg-plus" class="mini-btn">+</button>
+      <!-- Measurement Tools (Ruler / Proportion / Protractor) Overlay -->
+      <svg id="measure-overlay" class="hidden"></svg>
+      <div id="measure-hud" class="hidden">
+        <div class="seg-bar measure-tabs">
+          <button class="seg-btn active" data-mtool="ruler">자</button>
+          <button class="seg-btn" data-mtool="proportion">비율·등신</button>
+          <button class="seg-btn" data-mtool="protractor">각도기</button>
+        </div>
+        <div class="measure-info-row">
+          <span id="measure-readout">길이 120px | 0.0°</span>
+          <div id="measure-extra-controls" class="ruler-steps"></div>
         </div>
       </div>
       <!-- Eyedropper Loupe -->
@@ -101,7 +106,7 @@
       <!-- Empty Hint -->
       <div id="empty-hint">
         <p class="hint-title">무한 레퍼런스 보드</p>
-        <p class="hint-sub">오른쪽 위 + 버튼으로 폴더나 사진을 불러오거나<br/>사파리·사진 앱에서 드래그해 올리세요.</p>
+        <p class="hint-sub">오른쪽 위 + 버튼으로 폴더나 사진을 불러오거나<br/>브러시·3D 도구로 작업을 시작하세요.</p>
       </div>
     </main>
 
@@ -122,6 +127,7 @@
         <div class="ctx-actions">
           <button id="ctx-edit-3d" class="chip-btn accent hidden">3D 재편집</button>
           <button id="ctx-inspect" class="chip-btn">편집</button>
+          <button id="ctx-lock" class="chip-btn">잠금</button>
           <button id="ctx-flip" class="chip-btn">반전</button>
           <button id="ctx-gray" class="chip-btn">흑백</button>
           <button id="ctx-palette" class="chip-btn">팔레트</button>
@@ -131,18 +137,29 @@
 
       <!-- Drawing / Smudge / Eraser Bar -->
       <div id="bar-drawing" class="ctx-bar hidden">
-        <input id="brush-color-input" type="color" value="#e66c4f" title="브러시 색상" />
-        <label class="slider-mini">
-          <span>크기</span>
-          <input id="brush-size-slider" type="range" min="3" max="64" value="16" />
-        </label>
-        <label class="slider-mini" id="brush-opacity-wrap">
-          <span id="brush-strength-label">농도</span>
-          <input id="brush-strength-slider" type="range" min="15" max="100" value="85" />
-        </label>
-        <button id="btn-undo" class="mini-btn" title="실행 취소">취소</button>
-        <button id="btn-redo" class="mini-btn" title="다시 실행">복구</button>
-        <button id="btn-clear-sketch" class="mini-btn danger" title="스케치 전체 지우기">비움</button>
+        <div class="draw-bar-top">
+          <input id="brush-color-input" type="color" value="#e66c4f" title="브러시 색상" />
+          <div id="brush-type-group" class="mini-seg">
+            <button class="mini-seg-btn active" data-btype="hard">선명</button>
+            <button class="mini-seg-btn" data-btype="soft">은은</button>
+          </div>
+          <button id="btn-pressure-toggle" class="mini-btn active-toggle" title="애플펜슬 필압 감지">필압 ON</button>
+          <div class="draw-history-btns">
+            <button id="btn-undo" class="mini-btn" title="실행 취소">취소</button>
+            <button id="btn-redo" class="mini-btn" title="다시 실행">복구</button>
+            <button id="btn-clear-sketch" class="mini-btn danger" title="스케치 전체 지우기">비움</button>
+          </div>
+        </div>
+        <div class="draw-bar-sliders">
+          <label class="slider-mini">
+            <span>크기</span>
+            <input id="brush-size-slider" type="range" min="3" max="72" value="18" />
+          </label>
+          <label class="slider-mini" id="brush-opacity-wrap">
+            <span id="brush-strength-label">농도</span>
+            <input id="brush-strength-slider" type="range" min="15" max="100" value="90" />
+          </label>
+        </div>
       </div>
 
       <!-- Eyedropper Bar -->
@@ -160,6 +177,8 @@
       <div id="bar-multiselect" class="ctx-bar hidden">
         <span id="multi-count-label" class="mono-text">0장 선택됨</span>
         <div class="ctx-actions">
+          <button id="btn-multi-all" class="chip-btn">전체선택</button>
+          <button id="btn-multi-clear" class="chip-btn">해제</button>
           <button id="btn-multi-palette" class="chip-btn accent">선택 팔레트 추출</button>
           <button id="btn-multi-done" class="chip-btn">완료</button>
         </div>
@@ -176,7 +195,7 @@
           <button class="dock-btn" data-tool="smudge">흐림</button>
           <button class="dock-btn" data-tool="eraser">지우개</button>
           <button class="dock-btn" data-tool="eyedropper">스포이드</button>
-          <button class="dock-btn" data-tool="ruler">비율</button>
+          <button class="dock-btn" data-tool="measure">측정 도구</button>
           <button id="btn-collapse-dock" class="dock-collapse" title="도구 접기">v</button>
         </div>
         <div class="dock-sep"></div>
@@ -209,7 +228,7 @@
     <section id="inspector-sheet" class="sheet sheet-compact hidden">
       <div class="sheet-header">
         <span class="sheet-title">이미지 관찰·편집</span>
-        <button id="btn-close-inspector" class="mini-btn">완료</button>
+        <button id="btn-close-inspector" class="mini-btn accent-btn">완료</button>
       </div>
       <div id="inspector-content" class="sheet-body"></div>
     </section>

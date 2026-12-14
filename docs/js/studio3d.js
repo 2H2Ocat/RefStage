@@ -1,6 +1,8 @@
-// Three.js WebGL 3D Perspective/FOV Landscape Stage & Articulated 3D Pose Studio (Head, Full Body, Hand)
+// Three.js WebGL 3D Perspective/FOV/Fisheye Landscape Stage (with TransformControls Gizmo, Sky/Ground/Block Colors, Blender-style Light Gizmo)
+// & Articulated 3D Pose Studio (Head, Full Body, Hand + Light Gizmo + True Aspect Ratio Snapshots)
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { uid } from './storage.js';
 
 export const MAX_BLOCKS = 20;
@@ -10,34 +12,61 @@ export function createFantasyCastlePreset() {
     blocks: [
       { id: uid(), name: '메인 성채', shape: 'box', posX: 0, posY: 4.5, posZ: -6, scaleX: 5.5, scaleY: 9.0, scaleZ: 4.5, rotY: 10, color: '#c5ccd6' },
       { id: uid(), name: '감시 탑', shape: 'cylinder', posX: 3.6, posY: 6.5, posZ: -5.2, scaleX: 1.8, scaleY: 13.0, scaleZ: 1.8, rotY: 0, color: '#d2d7df' },
-      { id: uid(), name: '탑 지붕', shape: 'cone', posX: 3.6, posY: 14.5, posZ: -5.2, scaleX: 2.3, scaleY: 3.2, scaleZ: 2.3, rotY: 0, color: '#8d99ae' },
-      { id: uid(), name: '좌측 절벽', shape: 'box', posX: -7.5, posY: 3.0, posZ: 1.5, scaleX: 5.0, scaleY: 6.0, scaleZ: 7.5, rotY: -18, color: '#9da7b5' },
+      { id: uid(), name: '탑 원뿔 지붕', shape: 'cone', posX: 3.6, posY: 14.5, posZ: -5.2, scaleX: 2.3, scaleY: 3.2, scaleZ: 2.3, rotY: 0, color: '#7c8ba1' },
+      { id: uid(), name: '좌측 절벽', shape: 'box', posX: -7.5, posY: 3.0, posZ: 1.5, scaleX: 5.0, scaleY: 6.0, scaleZ: 7.5, rotY: -18, color: '#8f9aa8' },
       { id: uid(), name: '전경 기둥', shape: 'cylinder', posX: 4.8, posY: 2.2, posZ: 5.5, scaleX: 1.1, scaleY: 4.4, scaleZ: 1.1, rotY: 0, color: '#b5bfc9' },
-      { id: uid(), name: '원경 봉우리', shape: 'cone', posX: -11.0, posY: 9.0, posZ: -19.0, scaleX: 14.0, scaleY: 18.0, scaleZ: 14.0, rotY: 20, color: '#7a899c' }
+      { id: uid(), name: '원경 산', shape: 'cone', posX: -11.0, posY: 9.0, posZ: -19.0, scaleX: 14.0, scaleY: 18.0, scaleZ: 14.0, rotY: 20, color: '#6b7b8f' }
     ],
     focalLengthMM: 24,
+    fisheyeEnabled: false,
+    fisheyeStrength: 0.65,
     showGrid: true,
     gridSpacing: 2,
     showHorizon: true,
     showVanishingLines: true,
     showHumanScale: true,
-    light: { azimuth: 48, elevation: 34, intensity: 2.2, ambient: 0.65, fogEnabled: true, fogStart: 16, fogEnd: 62 }
+    showLightGizmo: true,
+    skyColor: '#232d3b',
+    groundColor: '#2b2f38',
+    light: { azimuth: 48, elevation: 36, intensity: 2.2, ambient: 0.65, fogEnabled: true, fogStart: 16, fogEnd: 64 }
   };
 }
 
 export function createEmptyPerspectivePreset() {
   return {
     blocks: [
-      { id: uid(), name: '기준 블록 1', shape: 'box', posX: 0, posY: 1.5, posZ: 0, scaleX: 2.5, scaleY: 3.0, scaleZ: 2.5, rotY: 0, color: '#c5ccd6' }
+      { id: uid(), name: '직육면체 1', shape: 'box', posX: 0, posY: 1.5, posZ: 0, scaleX: 2.5, scaleY: 3.0, scaleZ: 2.5, rotY: 0, color: '#c5ccd6' }
     ],
     focalLengthMM: 35,
+    fisheyeEnabled: false,
+    fisheyeStrength: 0.65,
     showGrid: true,
     gridSpacing: 2,
     showHorizon: true,
     showVanishingLines: true,
     showHumanScale: true,
+    showLightGizmo: true,
+    skyColor: '#1c2430',
+    groundColor: '#2b2f38',
     light: { azimuth: 45, elevation: 42, intensity: 2.0, ambient: 0.65, fogEnabled: true, fogStart: 20, fogEnd: 68 }
   };
+}
+
+export function normalizePerspectiveState(raw) {
+  const base = createEmptyPerspectivePreset();
+  const s = { ...base, ...(raw || {}) };
+  s.light = { ...base.light, ...(raw?.light || {}) };
+  s.blocks = (raw?.blocks || base.blocks).map((b) => ({
+    ...b,
+    shape: b.shape === 'ramp' ? 'box' : (b.shape || 'box'),
+    color: b.color || '#c5ccd6'
+  }));
+  if (typeof s.showLightGizmo !== 'boolean') s.showLightGizmo = true;
+  if (!s.skyColor) s.skyColor = '#232d3b';
+  if (!s.groundColor) s.groundColor = '#2b2f38';
+  if (typeof s.fisheyeEnabled !== 'boolean') s.fisheyeEnabled = false;
+  if (typeof s.fisheyeStrength !== 'number') s.fisheyeStrength = 0.65;
+  return s;
 }
 
 export function createDefaultPoseState(kind = 'fullBody') {
@@ -49,6 +78,7 @@ export function createDefaultPoseState(kind = 'fullBody') {
   return {
     modelKind: kind,
     joints,
+    showLightGizmo: true,
     light: { azimuth: 45, elevation: 40, intensity: 2.2, ambient: 0.6 }
   };
 }
@@ -101,27 +131,106 @@ export function getJointDescriptors(kind) {
   ];
 }
 
+// --- Shared Blender-Style Orange Light Bulb / Sun Indicator Gizmo ---
+
+function createBlenderLightGizmo(lightPos, targetPos, scale = 1.0) {
+  const group = new THREE.Group();
+  const orangeColor = new THREE.Color('#ff8c1a');
+
+  // 1. Glowing Bulb Core
+  const bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.28 * scale, 16, 16),
+    new THREE.MeshBasicMaterial({ color: '#ffa940' })
+  );
+  bulb.position.copy(lightPos);
+  group.add(bulb);
+
+  // 2. Outer Halo Ring + Cross Rays (Blender Sun/Point Lamp style)
+  const ringPts = [];
+  const r = 0.52 * scale;
+  for (let i = 0; i <= 32; i++) {
+    const a = (i / 32) * Math.PI * 2;
+    ringPts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0));
+  }
+  const ringMat = new THREE.LineBasicMaterial({ color: orangeColor });
+  const ring1 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(ringPts), ringMat);
+  ring1.position.copy(lightPos);
+  const ring2 = ring1.clone();
+  ring2.rotation.y = Math.PI / 2;
+  const ring3 = ring1.clone();
+  ring3.rotation.x = Math.PI / 2;
+  group.add(ring1, ring2, ring3);
+
+  // Radial sunburst spikes around bulb
+  const spikePts = [];
+  const rIn = 0.62 * scale;
+  const rOut = 0.92 * scale;
+  const dirs = [
+    [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+    [0.7, 0.7, 0], [-0.7, 0.7, 0], [0.7, -0.7, 0], [-0.7, -0.7, 0]
+  ];
+  for (const [dx, dy, dz] of dirs) {
+    spikePts.push(
+      new THREE.Vector3(lightPos.x + dx * rIn, lightPos.y + dy * rIn, lightPos.z + dz * rIn),
+      new THREE.Vector3(lightPos.x + dx * rOut, lightPos.y + dy * rOut, lightPos.z + dz * rOut)
+    );
+  }
+  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(spikePts), ringMat));
+
+  // 3. Dashed Direction Beam Line from Bulb to Target
+  const beamGeo = new THREE.BufferGeometry().setFromPoints([lightPos, targetPos]);
+  const beamMat = new THREE.LineDashedMaterial({
+    color: '#ff982e',
+    dashSize: 0.45 * scale,
+    gapSize: 0.28 * scale,
+    transparent: true,
+    opacity: 0.85
+  });
+  const beamLine = new THREE.Line(beamGeo, beamMat);
+  beamLine.computeLineDistances();
+  group.add(beamLine);
+
+  // 4. Small ground/target impact ring
+  const hitPts = [];
+  const hr = 0.32 * scale;
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    hitPts.push(new THREE.Vector3(targetPos.x + Math.cos(a) * hr, targetPos.y + 0.03, targetPos.z + Math.sin(a) * hr));
+  }
+  group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(hitPts), ringMat));
+
+  return group;
+}
+
 // --- 1. Three.js Perspective & Landscape Blockout Stage ---
 
 export class PerspectiveViewport3D {
-  constructor(containerEl, onSelectBlock) {
+  constructor(containerEl, callbacks) {
     this.container = containerEl;
-    this.onSelectBlock = onSelectBlock;
+    this.onSelectBlock = callbacks.onSelectBlock;
+    this.onBlockTransformed = callbacks.onBlockTransformed;
     this.disposed = false;
     this.pickableMeshes = [];
+    this.meshByBlockId = new Map();
+    this.gizmoMode = 'translate'; // 'translate' | 'scale' | 'rotate' | 'none'
+    this.currentState = null;
+    this.selectedBlockId = null;
 
-    const w = containerEl.clientWidth || 320;
-    const h = containerEl.clientHeight || 245;
+    const w = Math.max(120, containerEl.clientWidth || 320);
+    const h = Math.max(120, containerEl.clientHeight || 245);
+    this.width = w;
+    this.height = h;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#191f2a');
+    this.scene.background = new THREE.Color('#232d3b');
 
     this.camera = new THREE.PerspectiveCamera(45, w / h, 0.2, 260);
     this.camera.filmGauge = 35;
     this.camera.position.set(11, 8, 21);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -132,12 +241,147 @@ export class PerspectiveViewport3D {
     this.controls.target.set(0, 3.0, -2.0);
     this.controls.update();
 
+    // Direct 3D Object Manipulation Gizmo (Move / Scale-Shape / Rotate)
+    this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
+    this.transformControls.setSize(0.85);
+    this.transformControls.setMode('translate');
+    this.transformControls.addEventListener('dragging-changed', (e) => {
+      this.controls.enabled = !e.value;
+    });
+    this.transformControls.addEventListener('objectChange', () => {
+      const obj = this.transformControls.object;
+      if (!obj || !this.currentState) return;
+      const bid = obj.userData.blockId;
+      const blk = this.currentState.blocks.find((b) => b.id === bid);
+      if (!blk) return;
+
+      blk.posX = Number(obj.position.x.toFixed(2));
+      blk.posY = Number(Math.max(0, obj.position.y).toFixed(2));
+      obj.position.y = blk.posY;
+      blk.posZ = Number(obj.position.z.toFixed(2));
+
+      blk.scaleX = Number(Math.max(0.3, Math.abs(obj.scale.x)).toFixed(2));
+      blk.scaleY = Number(Math.max(0.3, Math.abs(obj.scale.y)).toFixed(2));
+      blk.scaleZ = Number(Math.max(0.3, Math.abs(obj.scale.z)).toFixed(2));
+      obj.scale.set(blk.scaleX, blk.scaleY, blk.scaleZ);
+
+      blk.rotY = Math.round((obj.rotation.y * 180) / Math.PI);
+      this.updateVanishingGuideTransform(blk);
+      this.onBlockTransformed?.(blk);
+    });
+    this.transformGizmoNode = typeof this.transformControls.getHelper === 'function'
+      ? this.transformControls.getHelper()
+      : this.transformControls;
+    this.scene.add(this.transformGizmoNode);
+
     this.dynamicGroup = new THREE.Group();
     this.scene.add(this.dynamicGroup);
+    this.vanishingGuideGroup = null;
+    this.lightGizmoGroup = null;
+
+    // Fisheye Barrel Distortion Post-Pass Resources
+    this.setupFisheyePipeline(w, h);
 
     this.raycaster = new THREE.Raycaster();
     this.bindTapPick();
+    this.setupResizeObserver();
     this.animate();
+  }
+
+  setupFisheyePipeline(w, h) {
+    this.fisheyeTarget = new THREE.WebGLRenderTarget(Math.floor(w * this.dpr), Math.floor(h * this.dpr), {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      type: THREE.UnsignedByteType
+    });
+    this.fisheyeOrthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.fisheyeScene = new THREE.Scene();
+    this.fisheyeMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse: { value: this.fisheyeTarget.texture },
+        uStrength: { value: 0.65 },
+        uAspect: { value: w / h }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float uStrength;
+        uniform float uAspect;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          vec2 pa = vec2(p.x * uAspect, p.y);
+          float r2 = dot(pa, pa);
+          float k = uStrength * 0.52;
+          // Barrel fisheye mapping with automatic zoom compensation so corners stay filled
+          float scaleComp = 1.0 / (1.0 + k * (uAspect * uAspect * 0.45 + 0.45));
+          vec2 distorted = p * (1.0 + k * r2) * scaleComp;
+          vec2 uv = distorted * 0.5 + 0.5;
+          if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            gl_FragColor = vec4(0.03, 0.04, 0.06, 1.0);
+          } else {
+            vec4 texel = texture2D(tDiffuse, uv);
+            // Convert linear render target to sRGB output
+            vec3 srgb = pow(max(texel.rgb, vec3(0.0)), vec3(1.0 / 2.2));
+            gl_FragColor = vec4(srgb, 1.0);
+          }
+        }
+      `
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.fisheyeMaterial);
+    this.fisheyeScene.add(quad);
+  }
+
+  setupResizeObserver() {
+    this.resizeObserver = new ResizeObserver((entries) => {
+      if (this.disposed) return;
+      for (const entry of entries) {
+        const cw = Math.max(100, Math.floor(entry.contentRect.width));
+        const ch = Math.max(100, Math.floor(entry.contentRect.height));
+        if (cw === this.width && ch === this.height) continue;
+        this.width = cw;
+        this.height = ch;
+        this.camera.aspect = cw / ch;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(cw, ch);
+        this.fisheyeTarget.setSize(Math.floor(cw * this.dpr), Math.floor(ch * this.dpr));
+        this.fisheyeMaterial.uniforms.uAspect.value = cw / ch;
+      }
+    });
+    this.resizeObserver.observe(this.container);
+  }
+
+  setGizmoMode(mode) {
+    this.gizmoMode = mode;
+    if (mode === 'none') {
+      this.transformControls.detach();
+      this.transformGizmoNode.visible = false;
+    } else {
+      this.transformControls.setMode(mode);
+      this.attachGizmoToSelected();
+    }
+  }
+
+  attachGizmoToSelected() {
+    if (this.gizmoMode === 'none' || !this.selectedBlockId) {
+      this.transformControls.detach();
+      this.transformGizmoNode.visible = false;
+      return;
+    }
+    const mesh = this.meshByBlockId.get(this.selectedBlockId);
+    if (mesh) {
+      this.transformGizmoNode.visible = true;
+      this.transformControls.attach(mesh);
+    } else {
+      this.transformControls.detach();
+      this.transformGizmoNode.visible = false;
+    }
   }
 
   bindTapPick() {
@@ -145,6 +389,7 @@ export class PerspectiveViewport3D {
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
     dom.addEventListener('pointerup', (e) => {
+      if (this.transformControls.dragging) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
       const rect = dom.getBoundingClientRect();
       const ndc = new THREE.Vector2(
@@ -160,33 +405,44 @@ export class PerspectiveViewport3D {
   }
 
   sync(state, selectedBlockId) {
+    this.currentState = state;
+    this.selectedBlockId = selectedBlockId;
+
     this.camera.setFocalLength(state.focalLengthMM);
     this.camera.updateProjectionMatrix();
 
-    // Fog (Atmospheric perspective)
+    this.fisheyeMaterial.uniforms.uStrength.value = state.fisheyeStrength ?? 0.65;
+
+    const skyCol = new THREE.Color(state.skyColor || '#232d3b');
+    this.scene.background = skyCol;
     if (state.light.fogEnabled) {
-      this.scene.fog = new THREE.Fog('#5d728a', state.light.fogStart, state.light.fogEnd);
-      this.scene.background = new THREE.Color('#232d3b');
+      this.scene.fog = new THREE.Fog(skyCol, state.light.fogStart, state.light.fogEnd);
     } else {
       this.scene.fog = null;
-      this.scene.background = new THREE.Color('#161b24');
     }
 
-    // Clear dynamic group
+    this.transformControls.detach();
     while (this.dynamicGroup.children.length) {
       this.dynamicGroup.remove(this.dynamicGroup.children[0]);
     }
     this.pickableMeshes = [];
+    this.meshByBlockId.clear();
+    this.vanishingGuideGroup = null;
+    this.lightGizmoGroup = null;
 
     // Lights
-    const amb = new THREE.AmbientLight('#b8cce6', state.light.ambient);
+    const amb = new THREE.AmbientLight('#c2d4eb', state.light.ambient);
     this.dynamicGroup.add(amb);
 
     const sun = new THREE.DirectionalLight('#fff2db', state.light.intensity);
     const az = (state.light.azimuth * Math.PI) / 180;
     const el = (state.light.elevation * Math.PI) / 180;
-    const r = 38;
-    sun.position.set(r * Math.cos(el) * Math.sin(az), r * Math.sin(el), r * Math.cos(el) * Math.cos(az));
+    const sunDist = 36;
+    sun.position.set(
+      sunDist * Math.cos(el) * Math.sin(az),
+      sunDist * Math.sin(el),
+      sunDist * Math.cos(el) * Math.cos(az)
+    );
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.left = -28;
@@ -195,10 +451,22 @@ export class PerspectiveViewport3D {
     sun.shadow.camera.bottom = -28;
     this.dynamicGroup.add(sun);
 
-    // Ground plane receiving shadow
+    // Blender-Style Visible Orange Light Position Gizmo (placed inside visible stage volume at radius 13)
+    if (state.showLightGizmo) {
+      const gizmoDist = 13.5;
+      const gizmoPos = new THREE.Vector3(
+        gizmoDist * Math.cos(el) * Math.sin(az),
+        Math.max(0.8, gizmoDist * Math.sin(el)),
+        gizmoDist * Math.cos(el) * Math.cos(az)
+      );
+      this.lightGizmoGroup = createBlenderLightGizmo(gizmoPos, new THREE.Vector3(0, 0, 0), 1.15);
+      this.dynamicGroup.add(this.lightGizmoGroup);
+    }
+
+    // Ground Plane with customizable Ground Color
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(140, 140),
-      new THREE.MeshStandardMaterial({ color: '#2b2f38', roughness: 0.95 })
+      new THREE.PlaneGeometry(160, 160),
+      new THREE.MeshStandardMaterial({ color: state.groundColor || '#2b2f38', roughness: 0.94 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
@@ -208,7 +476,7 @@ export class PerspectiveViewport3D {
     if (state.showGrid) {
       const size = 72;
       const divisions = Math.max(6, Math.round(size / Math.max(1, state.gridSpacing)));
-      const grid = new THREE.GridHelper(size, divisions, '#64748b', '#3b4252');
+      const grid = new THREE.GridHelper(size, divisions, '#7c8da6', '#475163');
       grid.position.y = 0.02;
       this.dynamicGroup.add(grid);
     }
@@ -223,11 +491,11 @@ export class PerspectiveViewport3D {
         pts.push(new THREE.Vector3(Math.cos(a) * radius, yLvl, Math.sin(a) * radius));
       }
       const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-      const lineMat = new THREE.LineBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.75 });
+      const lineMat = new THREE.LineBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.78 });
       this.dynamicGroup.add(new THREE.Line(lineGeo, lineMat));
     }
 
-    // 1.7m Human Scale Reference Silhouette
+    // 1.7m Human Scale Silhouette
     if (state.showHumanScale) {
       const grp = new THREE.Group();
       grp.position.set(1.8, 0, 5.5);
@@ -240,39 +508,49 @@ export class PerspectiveViewport3D {
       this.dynamicGroup.add(grp);
     }
 
-    // Placed Blockout Volumes
+    // Placed Volumes using Unit Geometries + Mesh Scale so TransformControls Scale Gizmo works seamlessly!
     for (const block of state.blocks) {
       const isSel = block.id === selectedBlockId;
       let geo;
       if (block.shape === 'cylinder') {
-        geo = new THREE.CylinderGeometry(Math.max(block.scaleX, block.scaleZ) * 0.5, Math.max(block.scaleX, block.scaleZ) * 0.5, block.scaleY, 20);
+        geo = new THREE.CylinderGeometry(0.5, 0.5, 1.0, 24);
       } else if (block.shape === 'cone') {
-        geo = new THREE.ConeGeometry(Math.max(block.scaleX, block.scaleZ) * 0.5, block.scaleY, 20);
-      } else if (block.shape === 'ramp') {
-        geo = new THREE.BoxGeometry(block.scaleX, block.scaleY * 0.35, block.scaleZ);
+        geo = new THREE.ConeGeometry(0.5, 1.0, 24);
       } else {
-        geo = new THREE.BoxGeometry(block.scaleX, block.scaleY, block.scaleZ);
+        geo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
       }
 
       const mat = new THREE.MeshStandardMaterial({
-        color: isSel ? '#60a5fa' : (block.color || '#c5ccd6'),
+        color: block.color || '#c5ccd6',
+        emissive: isSel ? '#1d4ed8' : '#000000',
+        emissiveIntensity: isSel ? 0.25 : 0,
         roughness: 0.82
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(block.posX, block.posY, block.posZ);
+      mesh.scale.set(block.scaleX, block.scaleY, block.scaleZ);
       mesh.rotation.y = (block.rotY * Math.PI) / 180;
-      if (block.shape === 'ramp') mesh.rotation.x = (-22 * Math.PI) / 180;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.userData.blockId = block.id;
       this.dynamicGroup.add(mesh);
       this.pickableMeshes.push(mesh);
+      this.meshByBlockId.set(block.id, mesh);
 
-      // Vanishing perspective guide lines on selected block
       if (isSel && state.showVanishingLines) {
-        this.dynamicGroup.add(this.makeVanishingGuides(block));
+        this.vanishingGuideGroup = this.makeVanishingGuides(block);
+        this.dynamicGroup.add(this.vanishingGuideGroup);
       }
     }
+
+    this.attachGizmoToSelected();
+  }
+
+  updateVanishingGuideTransform(block) {
+    if (!this.vanishingGuideGroup || !this.currentState?.showVanishingLines) return;
+    this.dynamicGroup.remove(this.vanishingGuideGroup);
+    this.vanishingGuideGroup = this.makeVanishingGuides(block);
+    this.dynamicGroup.add(this.vanishingGuideGroup);
   }
 
   makeVanishingGuides(block) {
@@ -312,27 +590,54 @@ export class PerspectiveViewport3D {
     return grp;
   }
 
-  snapshotDataURL() {
-    this.renderer.render(this.scene, this.camera);
-    return this.renderer.domElement.toDataURL('image/png');
+  renderFrame() {
+    if (this.currentState?.fisheyeEnabled) {
+      this.renderer.setRenderTarget(this.fisheyeTarget);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.fisheyeScene, this.fisheyeOrthoCam);
+    } else {
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  /** Captures clean snapshot hiding manipulation arrows, returning exact aspect dimensions so canvas never squishes it! */
+  snapshot() {
+    const wasGizmoVis = this.transformGizmoNode.visible;
+    this.transformGizmoNode.visible = false;
+    this.renderFrame();
+    const dom = this.renderer.domElement;
+    const dataUrl = dom.toDataURL('image/png');
+    this.transformGizmoNode.visible = wasGizmoVis;
+    return {
+      dataUrl,
+      width: dom.width || this.width,
+      height: dom.height || this.height
+    };
   }
 
   animate = () => {
     if (this.disposed) return;
     requestAnimationFrame(this.animate);
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   };
 
   dispose() {
     this.disposed = true;
+    this.resizeObserver?.disconnect();
+    this.transformControls.detach();
+    this.transformControls.dispose();
     this.controls.dispose();
+    this.fisheyeTarget.dispose();
+    this.fisheyeMaterial.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
 }
 
-// --- 2. Three.js Articulated 3D Pose Studio (Head, Full Body, Hand) ---
+// --- 2. Three.js Articulated 3D Pose Studio (Head, Full Body, Hand + Light Gizmo + True Aspect Ratio) ---
 
 export class PoseViewport3D {
   constructor(containerEl, onJointTapped) {
@@ -343,9 +648,12 @@ export class PoseViewport3D {
     this.jointGroups = {};
     this.jointMarkerMats = {};
     this.pickableMeshes = [];
+    this.lightGizmoGroup = null;
 
-    const w = containerEl.clientWidth || 320;
-    const h = containerEl.clientHeight || 245;
+    const w = Math.max(120, containerEl.clientWidth || 320);
+    const h = Math.max(120, containerEl.clientHeight || 245);
+    this.width = w;
+    this.height = h;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#14171f');
@@ -374,7 +682,25 @@ export class PoseViewport3D {
 
     this.raycaster = new THREE.Raycaster();
     this.bindTapPick();
+    this.setupResizeObserver();
     this.animate();
+  }
+
+  setupResizeObserver() {
+    this.resizeObserver = new ResizeObserver((entries) => {
+      if (this.disposed) return;
+      for (const entry of entries) {
+        const cw = Math.max(100, Math.floor(entry.contentRect.width));
+        const ch = Math.max(100, Math.floor(entry.contentRect.height));
+        if (cw === this.width && ch === this.height) continue;
+        this.width = cw;
+        this.height = ch;
+        this.camera.aspect = cw / ch;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(cw, ch);
+      }
+    });
+    this.resizeObserver.observe(this.container);
   }
 
   bindTapPick() {
@@ -401,19 +727,18 @@ export class PoseViewport3D {
       this.currentModelKind = state.modelKind;
       this.rebuildRig(state.modelKind);
       if (state.modelKind === 'head') {
-        this.camera.position.set(0.4, 0.25, 2.2);
+        this.camera.position.set(0.45, 0.25, 2.35);
         this.controls.target.set(0, 0.12, 0);
       } else if (state.modelKind === 'hand') {
-        this.camera.position.set(0.25, 0.55, 2.3);
+        this.camera.position.set(0.28, 0.55, 2.45);
         this.controls.target.set(0, 0.45, 0);
       } else {
-        this.camera.position.set(0.8, 1.15, 4.6);
+        this.camera.position.set(0.85, 1.15, 4.7);
         this.controls.target.set(0, 0.95, 0);
       }
       this.controls.update();
     }
 
-    // Apply joint angles
     for (const [jid, grp] of Object.entries(this.jointGroups)) {
       const a = state.joints[jid] || { x: 0, y: 0, z: 0 };
       grp.rotation.set(
@@ -423,7 +748,6 @@ export class PoseViewport3D {
       );
     }
 
-    // Highlight selected joint
     for (const [jid, mat] of Object.entries(this.jointMarkerMats)) {
       if (jid === selectedJointId) {
         mat.color.set('#f97316');
@@ -434,12 +758,31 @@ export class PoseViewport3D {
       }
     }
 
-    // Update light
     const az = (state.light.azimuth * Math.PI) / 180;
     const el = (state.light.elevation * Math.PI) / 180;
     this.keyLight.position.set(8 * Math.cos(el) * Math.sin(az), 8 * Math.sin(el), 8 * Math.cos(el) * Math.cos(az));
     this.keyLight.intensity = state.light.intensity;
     this.ambLight.intensity = state.light.ambient;
+
+    // Blender-Style Visible Orange Light Position Gizmo around the character/head/hand!
+    if (this.lightGizmoGroup) {
+      this.scene.remove(this.lightGizmoGroup);
+      this.lightGizmoGroup = null;
+    }
+    const showGizmo = state.showLightGizmo !== false;
+    if (showGizmo) {
+      const targetY = state.modelKind === 'fullBody' ? 0.95 : (state.modelKind === 'hand' ? 0.42 : 0.15);
+      const radius = state.modelKind === 'fullBody' ? 1.85 : 0.95;
+      const gScale = state.modelKind === 'fullBody' ? 0.28 : 0.16;
+      const targetVec = new THREE.Vector3(0, targetY, 0);
+      const bulbPos = new THREE.Vector3(
+        radius * Math.cos(el) * Math.sin(az),
+        targetY + radius * Math.sin(el),
+        radius * Math.cos(el) * Math.cos(az)
+      );
+      this.lightGizmoGroup = createBlenderLightGizmo(bulbPos, targetVec, gScale);
+      this.scene.add(this.lightGizmoGroup);
+    }
   }
 
   rebuildRig(kind) {
@@ -599,9 +942,14 @@ export class PoseViewport3D {
     return root;
   }
 
-  snapshotDataURL() {
+  snapshot() {
     this.renderer.render(this.scene, this.camera);
-    return this.renderer.domElement.toDataURL('image/png');
+    const dom = this.renderer.domElement;
+    return {
+      dataUrl: dom.toDataURL('image/png'),
+      width: dom.width || this.width,
+      height: dom.height || this.height
+    };
   }
 
   animate = () => {
@@ -613,6 +961,7 @@ export class PoseViewport3D {
 
   dispose() {
     this.disposed = true;
+    this.resizeObserver?.disconnect();
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
