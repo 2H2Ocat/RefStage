@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RefStage" />
+  <meta name="theme-color" content="#000000" />
+  <title>RefStage</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.168.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.168.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <!-- Top Minimal Bar (1/3 Split View Optimized) -->
+    <header id="top-bar">
+      <div class="top-left">
+        <button id="btn-board-menu" class="pill-btn" title="보드 전환">
+          <span id="active-board-name">메인 레퍼런스 보드</span>
+          <svg class="ico-xs" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="top-right">
+        <button id="btn-global-gray" class="icon-btn" title="전체 명도(흑백) 체크">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
+        </button>
+        <button id="btn-add-menu" class="icon-btn accent" title="폴더·사진·메모 추가">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-more-menu" class="icon-btn" title="정렬 및 보기 옵션">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Dropdown Popovers -->
+    <div id="popover-backdrop" class="hidden"></div>
+    <div id="board-popover" class="popover hidden"></div>
+    <div id="add-popover" class="popover hidden">
+      <button class="pop-item" id="act-import-folder">폴더 통째로 불러오기</button>
+      <button class="pop-item" id="act-import-photos">사진 선택해서 불러오기</button>
+      <div class="pop-sep"></div>
+      <button class="pop-item" id="act-add-note">스티키 메모 추가</button>
+    </div>
+    <div id="more-popover" class="popover hidden">
+      <div class="pop-label">자동 정렬</div>
+      <button class="pop-item" data-arrange="grid">바둑판 정렬</button>
+      <button class="pop-item" data-arrange="row">가로 한 줄 정렬</button>
+      <button class="pop-item" data-arrange="column">세로 한 줄 정렬</button>
+      <div class="pop-sep"></div>
+      <button class="pop-item" id="act-toggle-multiselect">다중 선택 모드: 꺼짐</button>
+      <button class="pop-item" id="act-toggle-global-flip">전체 좌우 반전: 꺼짐</button>
+      <button class="pop-item" id="act-toggle-annotations">스케치·메모 표시: 켜짐</button>
+      <button class="pop-item" id="act-reset-view">캔버스 위치 초기화</button>
+    </div>
+
+    <!-- Hidden File Inputs -->
+    <input id="input-folder" type="file" webkitdirectory directory multiple accept="image/*" hidden />
+    <input id="input-photos" type="file" multiple accept="image/*" hidden />
+
+    <!-- Toast Notification -->
+    <div id="toast" class="hidden"></div>
+
+    <!-- Main Infinite Canvas (Black Background + White Dots) -->
+    <main id="canvas-viewport">
+      <canvas id="dot-grid-bg"></canvas>
+      <div id="world-layer">
+        <div id="images-layer"></div>
+        <canvas id="sketch-layer" width="2048" height="2048"></canvas>
+        <div id="notes-layer"></div>
+      </div>
+      <!-- Pointer Capture Layer for Drawing / Smudge / Eyedropper -->
+      <div id="draw-capture-layer" class="hidden"></div>
+      <!-- Ruler & Protractor Overlay -->
+      <svg id="ruler-overlay" class="hidden"></svg>
+      <div id="ruler-hud" class="hidden">
+        <span id="ruler-readout">각도 0.0° | 1기준 80px</span>
+        <div class="ruler-steps">
+          <span>등신</span>
+          <button id="ruler-seg-minus" class="mini-btn">-</button>
+          <span id="ruler-seg-count">8</span>
+          <button id="ruler-seg-plus" class="mini-btn">+</button>
+        </div>
+      </div>
+      <!-- Eyedropper Loupe -->
+      <div id="eyedropper-loupe" class="hidden">
+        <div id="loupe-circle"></div>
+        <div id="loupe-text">#FFFFFF · 100%</div>
+      </div>
+      <!-- Empty Hint -->
+      <div id="empty-hint">
+        <p class="hint-title">무한 레퍼런스 보드</p>
+        <p class="hint-sub">오른쪽 위 + 버튼으로 폴더나 사진을 불러오거나<br/>사파리·사진 앱에서 드래그해 올리세요.</p>
+      </div>
+    </main>
+
+    <!-- Focus Mode Fullscreen Image -->
+    <div id="focus-overlay" class="hidden">
+      <img id="focus-img" alt="포커스 이미지" />
+      <button id="btn-close-focus" class="pill-btn">포커스 닫기</button>
+    </div>
+
+    <!-- Context Bars (Selected Card / Drawing / Eyedropper / Multi-Select) -->
+    <div id="context-bars">
+      <!-- Selected Image Quick Bar + Native Procreate Drag Thumbnail -->
+      <div id="bar-selected-card" class="ctx-bar hidden">
+        <div class="procreate-drag-box" title="이 썸네일을 꾹 길게 눌러 Procreate로 드래그하세요">
+          <img id="procreate-drag-thumb" alt="Procreate 드래그" draggable="true" />
+          <span class="drag-tip">꾹 눌러 Procreate</span>
+        </div>
+        <div class="ctx-actions">
+          <button id="ctx-edit-3d" class="chip-btn accent hidden">3D 재편집</button>
+          <button id="ctx-inspect" class="chip-btn">편집</button>
+          <button id="ctx-flip" class="chip-btn">반전</button>
+          <button id="ctx-gray" class="chip-btn">흑백</button>
+          <button id="ctx-palette" class="chip-btn">팔레트</button>
+          <button id="ctx-delete" class="chip-btn danger">삭제</button>
+        </div>
+      </div>
+
+      <!-- Drawing / Smudge / Eraser Bar -->
+      <div id="bar-drawing" class="ctx-bar hidden">
+        <input id="brush-color-input" type="color" value="#e66c4f" title="브러시 색상" />
+        <label class="slider-mini">
+          <span>크기</span>
+          <input id="brush-size-slider" type="range" min="3" max="64" value="16" />
+        </label>
+        <label class="slider-mini" id="brush-opacity-wrap">
+          <span id="brush-strength-label">농도</span>
+          <input id="brush-strength-slider" type="range" min="15" max="100" value="85" />
+        </label>
+        <button id="btn-undo" class="mini-btn" title="실행 취소">취소</button>
+        <button id="btn-redo" class="mini-btn" title="다시 실행">복구</button>
+        <button id="btn-clear-sketch" class="mini-btn danger" title="스케치 전체 지우기">비움</button>
+      </div>
+
+      <!-- Eyedropper Bar -->
+      <div id="bar-eyedropper" class="ctx-bar hidden">
+        <span id="eyedrop-swatch" class="swatch-dot"></span>
+        <span id="eyedrop-info" class="mono-text">#E66C4F · 55%</span>
+        <div class="ctx-actions">
+          <button id="btn-copy-hex" class="chip-btn">HEX 복사</button>
+          <button id="btn-save-color" class="chip-btn">팔레트 저장</button>
+          <button id="btn-use-brush" class="chip-btn accent">바로 칠하기</button>
+        </div>
+      </div>
+
+      <!-- Multi-Select Bar -->
+      <div id="bar-multiselect" class="ctx-bar hidden">
+        <span id="multi-count-label" class="mono-text">0장 선택됨</span>
+        <div class="ctx-actions">
+          <button id="btn-multi-palette" class="chip-btn accent">선택 팔레트 추출</button>
+          <button id="btn-multi-done" class="chip-btn">완료</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Floating Dock (Collapsible) -->
+    <nav id="bottom-dock">
+      <button id="btn-expand-dock" class="pill-btn hidden">도구 열기</button>
+      <div id="dock-panel">
+        <div class="dock-row">
+          <button class="dock-btn active" data-tool="arrange">배치</button>
+          <button class="dock-btn" data-tool="brush">브러시</button>
+          <button class="dock-btn" data-tool="smudge">흐림</button>
+          <button class="dock-btn" data-tool="eraser">지우개</button>
+          <button class="dock-btn" data-tool="eyedropper">스포이드</button>
+          <button class="dock-btn" data-tool="ruler">비율</button>
+          <button id="btn-collapse-dock" class="dock-collapse" title="도구 접기">v</button>
+        </div>
+        <div class="dock-sep"></div>
+        <div class="dock-row aux-row">
+          <button class="aux-btn" data-aux="perspective">3D 투시</button>
+          <button class="aux-btn" data-aux="pose">3D 포즈</button>
+          <button class="aux-btn" data-aux="palette">팔레트</button>
+          <button class="aux-btn" data-aux="online">자료추천</button>
+          <button class="aux-btn" data-aux="croquis">크로키</button>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Auxiliary Studio Sheet (3D Perspective / 3D Pose / Palette / Online Ref / Croquis) -->
+    <section id="aux-sheet" class="sheet hidden">
+      <div class="sheet-header">
+        <div class="sheet-tabs">
+          <button class="sheet-tab" data-aux="perspective">3D 투시</button>
+          <button class="sheet-tab" data-aux="pose">3D 포즈</button>
+          <button class="sheet-tab" data-aux="palette">팔레트</button>
+          <button class="sheet-tab" data-aux="online">자료추천</button>
+          <button class="sheet-tab" data-aux="croquis">크로키</button>
+        </div>
+        <button id="btn-close-aux" class="mini-btn">닫기</button>
+      </div>
+      <div id="aux-content" class="sheet-body"></div>
+    </section>
+
+    <!-- Image Inspector Modal Sheet -->
+    <section id="inspector-sheet" class="sheet sheet-compact hidden">
+      <div class="sheet-header">
+        <span class="sheet-title">이미지 관찰·편집</span>
+        <button id="btn-close-inspector" class="mini-btn">완료</button>
+      </div>
+      <div id="inspector-content" class="sheet-body"></div>
+    </section>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

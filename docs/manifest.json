@@ -1,0 +1,19 @@
+{
+  "name": "RefStage",
+  "short_name": "RefStage",
+  "description": "iPad Split View 레퍼런스 보드 & 3D 투시·포즈 보조 앱",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
