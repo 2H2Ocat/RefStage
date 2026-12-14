@@ -675,13 +675,13 @@ document.querySelectorAll('.dock-btn').forEach((btn) => {
 document.getElementById('btn-collapse-dock').onclick = () => {
   document.getElementById('dock-panel').classList.add('hidden');
   document.getElementById('btn-expand-dock').classList.remove('hidden');
-  document.getElementById('context-bars').style.bottom = 'calc(env(safe-area-inset-bottom, 0px) + 46px)';
+  document.getElementById('context-bars').style.bottom = '38px';
 };
 
 document.getElementById('btn-expand-dock').onclick = () => {
   document.getElementById('dock-panel').classList.remove('hidden');
   document.getElementById('btn-expand-dock').classList.add('hidden');
-  document.getElementById('context-bars').style.bottom = 'calc(env(safe-area-inset-bottom, 0px) + 92px)';
+  document.getElementById('context-bars').style.bottom = '78px';
 };
 
 function updateEyedropperBar(hex) {

@@ -30,9 +30,12 @@ export class InfiniteCanvasController {
     this.processedCache = new Map();
     this.activePointers = new Map();
     this.pinchStart = null;
+    this.isPinchZooming = false;
     this.panStart = null;
     this.isDrawing = false;
+    this.drewDuringCurrentPointer = false;
     this.lastDrawWorld = null;
+    this.activeCardDragCleanup = null;
 
     // Temporary vertical lift offset so bottom editing sheets don't cover the selected image
     this.sheetLiftX = 0;
@@ -71,7 +74,7 @@ export class InfiniteCanvasController {
     if (!board || !item) return;
     const vh = this.viewportEl.clientHeight || window.innerHeight;
     const vw = this.viewportEl.clientWidth || window.innerWidth;
-    const topBarH = 48;
+    const topBarH = 82;
     const visibleHeight = vh * (1 - sheetHeightRatio) - topBarH;
     const targetScreenY = topBarH + Math.max(60, visibleHeight * 0.5);
     const targetScreenX = vw * 0.5;
@@ -409,6 +412,7 @@ export class InfiniteCanvasController {
 
     cardEl.addEventListener('pointerdown', (e) => {
       if (this.getToolMode() !== 'arrange') return;
+      if (this.isPinchZooming || this.activePointers.size >= 2) return;
       if (e.target.classList.contains('resize-handle') || e.target.classList.contains('card-badge')) return;
       e.stopPropagation();
 
@@ -451,32 +455,38 @@ export class InfiniteCanvasController {
       const origY = item.y;
       const scale = board.viewport.scale || 1;
       const flipSign = board.isGlobalFlipH ? -1 : 1;
-      let moved = false;
-
-      try { cardEl.setPointerCapture(pointerId); } catch {}
 
       const onMove = (ev) => {
-        if (ev.pointerId !== pointerId) return;
+        if (ev.pointerId !== pointerId || this.isPinchZooming) return;
         const dx = ((ev.clientX - startClientX) / scale) * flipSign;
         const dy = (ev.clientY - startClientY) / scale;
-        if (Math.hypot(dx, dy) > 1.5) moved = true;
         item.x = origX + dx;
         item.y = origY + dy;
         cardEl.style.left = (item.x - item.width * 0.5) + 'px';
         cardEl.style.top = (item.y - item.height * 0.5) + 'px';
       };
 
-      const onUp = (ev) => {
-        if (ev.pointerId !== pointerId) return;
+      const finishDrag = (revert = false) => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
-        this.onBoardMutated(false);
-        if (moved) {
-          // Persist new position & zIndex quietly
+        this.activeCardDragCleanup = null;
+        if (revert) {
+          item.x = origX;
+          item.y = origY;
+          cardEl.style.left = (item.x - item.width * 0.5) + 'px';
+          cardEl.style.top = (item.y - item.height * 0.5) + 'px';
+        } else {
+          this.onBoardMutated(false);
         }
       };
 
+      const onUp = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        finishDrag(false);
+      };
+
+      this.activeCardDragCleanup = () => finishDrag(true);
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
@@ -580,30 +590,40 @@ export class InfiniteCanvasController {
     return el;
   }
 
-  // --- Infinite Canvas Pan & Pinch Zoom ---
+  // --- Global Priority 2-Finger Pinch Zoom / Pan (Overrides Brush, Cards, Smudge, Eyedropper, Everything!) ---
 
   bindViewportEvents() {
     const vpEl = this.viewportEl;
 
+    // 1. Capture-phase tracker sees ALL pointers even over images, brush layer, or ruler!
     vpEl.addEventListener('pointerdown', (e) => {
-      if (this.getToolMode() !== 'arrange') return;
-      if (e.target.closest('.canvas-card') || e.target.closest('.sticky-note')) return;
-
+      if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      try { vpEl.setPointerCapture(e.pointerId); } catch {}
 
       const board = this.getBoard();
       if (!board) return;
 
-      if (this.activePointers.size === 1) {
-        this.panStart = {
-          px: e.clientX,
-          py: e.clientY,
-          vx: board.viewport.x,
-          vy: board.viewport.y,
-          moved: false
-        };
-      } else if (this.activePointers.size === 2) {
+      // 2+ fingers -> IMMEDIATELY prioritize Pinch Zoom & 2-finger Pan!
+      if (this.activePointers.size >= 2) {
+        this.isPinchZooming = true;
+        this.panStart = null;
+
+        // Cancel any accidental 1-finger stroke that started a split-second before 2nd finger landed
+        if (this.isDrawing) {
+          this.isDrawing = false;
+          this.lastDrawWorld = null;
+          if (this.drewDuringCurrentPointer) {
+            this.sketch.undo();
+            this.drewDuringCurrentPointer = false;
+          }
+        }
+        // Cancel any accidental 1-finger card drag & restore card position
+        if (this.activeCardDragCleanup) {
+          this.activeCardDragCleanup();
+        }
+        // Hide eyedropper loupe
+        this.loupeEl.classList.add('hidden');
+
         const pts = [...this.activePointers.values()];
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const midX = (pts[0].x + pts[1].x) * 0.5;
@@ -616,28 +636,28 @@ export class InfiniteCanvasController {
           vx: board.viewport.x,
           vy: board.viewport.y
         };
-        this.panStart = null;
       }
-    });
+    }, { capture: true });
 
-    vpEl.addEventListener('pointermove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       if (!this.activePointers.has(e.pointerId)) return;
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
       const board = this.getBoard();
       if (!board) return;
 
-      if (this.activePointers.size === 2 && this.pinchStart) {
+      if (this.isPinchZooming && this.activePointers.size >= 2 && this.pinchStart) {
         const pts = [...this.activePointers.values()];
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const midX = (pts[0].x + pts[1].x) * 0.5;
         const midY = (pts[0].y + pts[1].y) * 0.5;
-        const nextScale = Math.max(0.2, Math.min(4.5, this.pinchStart.scale * (dist / this.pinchStart.dist)));
+        const nextScale = Math.max(0.15, Math.min(5.0, this.pinchStart.scale * (dist / this.pinchStart.dist)));
         const factor = nextScale / this.pinchStart.scale;
         board.viewport.scale = nextScale;
         board.viewport.x = midX - (this.pinchStart.midX - this.pinchStart.vx) * factor;
         board.viewport.y = midY - (this.pinchStart.midY - this.pinchStart.vy) * factor;
         this.updateViewportTransform();
-      } else if (this.activePointers.size === 1 && this.panStart) {
+      } else if (!this.isPinchZooming && this.activePointers.size === 1 && this.panStart) {
         const dx = e.clientX - this.panStart.px;
         const dy = e.clientY - this.panStart.py;
         if (Math.hypot(dx, dy) > 4) this.panStart.moved = true;
@@ -645,31 +665,54 @@ export class InfiniteCanvasController {
         board.viewport.y = this.panStart.vy + dy;
         this.updateViewportTransform();
       }
-    });
+    }, { capture: true });
 
-    const endPtr = (e) => {
+    const endGlobalPtr = (e) => {
       if (!this.activePointers.has(e.pointerId)) return;
       this.activePointers.delete(e.pointerId);
+
       if (this.activePointers.size === 0) {
-        if (this.panStart && !this.panStart.moved && !this.getMultiSelect()) {
-          this.onSelectionChange(new Set(), true);
-          this.syncCardSelectionDOM();
-        } else if (this.panStart?.moved || this.pinchStart) {
+        if (this.isPinchZooming) {
+          this.isPinchZooming = false;
+          this.pinchStart = null;
           this.onBoardMutated(false);
+        } else if (this.panStart) {
+          if (!this.panStart.moved && !this.getMultiSelect()) {
+            this.onSelectionChange(new Set(), true);
+            this.syncCardSelectionDOM();
+          } else if (this.panStart.moved) {
+            this.onBoardMutated(false);
+          }
+          this.panStart = null;
         }
-        this.panStart = null;
-        this.pinchStart = null;
       }
     };
-    vpEl.addEventListener('pointerup', endPtr);
-    vpEl.addEventListener('pointercancel', endPtr);
+    window.addEventListener('pointerup', endGlobalPtr, { capture: true });
+    window.addEventListener('pointercancel', endGlobalPtr, { capture: true });
+
+    // 2. Bubble-phase 1-finger empty canvas pan (only when in arrange mode & not pinching)
+    vpEl.addEventListener('pointerdown', (e) => {
+      if (this.getToolMode() !== 'arrange') return;
+      if (this.isPinchZooming || this.activePointers.size >= 2) return;
+      if (e.target.closest('.canvas-card') || e.target.closest('.sticky-note')) return;
+
+      const board = this.getBoard();
+      if (!board) return;
+      this.panStart = {
+        px: e.clientX,
+        py: e.clientY,
+        vx: board.viewport.x,
+        vy: board.viewport.y,
+        moved: false
+      };
+    });
 
     vpEl.addEventListener('wheel', (e) => {
       e.preventDefault();
       const board = this.getBoard();
       if (!board) return;
       const factor = e.deltaY < 0 ? 1.1 : 0.91;
-      const next = Math.max(0.2, Math.min(4.5, board.viewport.scale * factor));
+      const next = Math.max(0.15, Math.min(5.0, board.viewport.scale * factor));
       const ratio = next / board.viewport.scale;
       board.viewport.scale = next;
       board.viewport.x = e.clientX - (e.clientX - board.viewport.x) * ratio;
@@ -685,8 +728,8 @@ export class InfiniteCanvasController {
     const layer = this.drawCaptureLayer;
 
     layer.addEventListener('pointerdown', async (e) => {
+      if (this.isPinchZooming || this.activePointers.size >= 2) return;
       const mode = this.getToolMode();
-      try { layer.setPointerCapture(e.pointerId); } catch {}
       const wpt = this.screenToWorld(e.clientX, e.clientY);
 
       if (mode === 'eyedropper') {
@@ -696,6 +739,7 @@ export class InfiniteCanvasController {
 
       if (mode === 'brush' || mode === 'smudge' || mode === 'eraser') {
         this.isDrawing = true;
+        this.drewDuringCurrentPointer = true;
         this.sketch.pushUndo();
         this.sketch.beginStroke(wpt, mode);
         this.lastDrawWorld = wpt;
@@ -705,6 +749,7 @@ export class InfiniteCanvasController {
     });
 
     layer.addEventListener('pointermove', async (e) => {
+      if (this.isPinchZooming || this.activePointers.size >= 2) return;
       const mode = this.getToolMode();
       const wpt = this.screenToWorld(e.clientX, e.clientY);
 
@@ -731,6 +776,7 @@ export class InfiniteCanvasController {
       }
       if (this.isDrawing) {
         this.isDrawing = false;
+        this.drewDuringCurrentPointer = false;
         this.lastDrawWorld = null;
         this.updateEmptyHint();
         this.onSketchEnded();
