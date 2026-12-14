@@ -34,6 +34,7 @@ export function createFantasyCastlePreset() {
     showVanishingLines: true,
     showHumanScale: true,
     showLightGizmo: true,
+    bgMode: 'black', // 'sky' | 'black' | 'white' | 'transparent'
     skyColor: '#232d3b',
     groundColor: '#2b2f38',
     light: { azimuth: 48, elevation: 36, intensity: 2.2, ambient: 0.65, fogEnabled: true, fogStart: 16, fogEnd: 64 }
@@ -54,6 +55,7 @@ export function createEmptyPerspectivePreset() {
     showVanishingLines: true,
     showHumanScale: true,
     showLightGizmo: true,
+    bgMode: 'black',
     skyColor: '#1c2430',
     groundColor: '#2b2f38',
     light: { azimuth: 45, elevation: 42, intensity: 2.0, ambient: 0.65, fogEnabled: true, fogStart: 20, fogEnd: 68 }
@@ -70,6 +72,7 @@ export function normalizePerspectiveState(raw) {
     color: b.color || '#c5ccd6'
   }));
   if (typeof s.showLightGizmo !== 'boolean') s.showLightGizmo = true;
+  if (!s.bgMode) s.bgMode = 'black';
   if (!s.skyColor) s.skyColor = '#232d3b';
   if (!s.groundColor) s.groundColor = '#2b2f38';
   if (typeof s.fisheyeEnabled !== 'boolean') s.fisheyeEnabled = false;
@@ -82,8 +85,9 @@ export function createDefaultPoseState(kind = 'hand') {
   return {
     modelKind: kind, // 'head' | 'fullBody' | 'hand' | 'handLeft' | 'custom'
     joints,
+    bgMode: 'black', // 'black' | 'white' | 'transparent'
     showLightGizmo: true,
-    showJointDots: false,
+    showJointDots: true,
     showWireframe: false,
     light: { azimuth: 42, elevation: 38, intensity: 2.3, ambient: 0.65 }
   };
@@ -236,7 +240,7 @@ export class PerspectiveViewport3D {
     this.camera.filmGauge = 35;
     this.camera.position.set(11, 8, 21);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w, h);
@@ -332,15 +336,16 @@ export class PerspectiveViewport3D {
           vec2 distorted = p * (1.0 + k * r2) * scaleComp;
           vec2 uv = distorted * 0.5 + 0.5;
           if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-            gl_FragColor = vec4(0.03, 0.04, 0.06, 1.0);
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
           } else {
             vec4 texel = texture2D(tDiffuse, uv);
-            // Convert linear render target to sRGB output
+            // Convert linear render target to sRGB output while preserving transparency
             vec3 srgb = pow(max(texel.rgb, vec3(0.0)), vec3(1.0 / 2.2));
-            gl_FragColor = vec4(srgb, 1.0);
+            gl_FragColor = vec4(srgb, texel.a);
           }
         }
-      `
+      `,
+      transparent: true
     });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.fisheyeMaterial);
     this.fisheyeScene.add(quad);
@@ -421,12 +426,24 @@ export class PerspectiveViewport3D {
 
     this.fisheyeMaterial.uniforms.uStrength.value = state.fisheyeStrength ?? 0.65;
 
-    const skyCol = new THREE.Color(state.skyColor || '#232d3b');
-    this.scene.background = skyCol;
-    if (state.light.fogEnabled) {
-      this.scene.fog = new THREE.Fog(skyCol, state.light.fogStart, state.light.fogEnd);
-    } else {
+    const bgMode = state.bgMode || 'black';
+    this.container.classList.toggle('bg-checker', bgMode === 'transparent');
+    this.container.classList.toggle('bg-white', bgMode === 'white');
+
+    if (bgMode === 'transparent') {
+      this.scene.background = null;
       this.scene.fog = null;
+      this.renderer.setClearColor(0x000000, 0);
+    } else {
+      const bgHex = bgMode === 'white' ? '#ffffff' : (bgMode === 'black' ? '#000000' : (state.skyColor || '#232d3b'));
+      const bgCol = new THREE.Color(bgHex);
+      this.scene.background = bgCol;
+      this.renderer.setClearColor(bgCol, 1);
+      if (state.light.fogEnabled && bgMode !== 'white') {
+        this.scene.fog = new THREE.Fog(bgCol, state.light.fogStart, state.light.fogEnd);
+      } else {
+        this.scene.fog = null;
+      }
     }
 
     this.transformControls.detach();
@@ -471,14 +488,16 @@ export class PerspectiveViewport3D {
       this.dynamicGroup.add(this.lightGizmoGroup);
     }
 
-    // Ground Plane with customizable Ground Color
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 160),
-      new THREE.MeshStandardMaterial({ color: state.groundColor || '#2b2f38', roughness: 0.94 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.dynamicGroup.add(floor);
+    // Ground Plane with customizable Ground Color (hidden in transparent mode for clean PNG cutout)
+    if (bgMode !== 'transparent') {
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(160, 160),
+        new THREE.MeshStandardMaterial({ color: state.groundColor || '#2b2f38', roughness: 0.94 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      this.dynamicGroup.add(floor);
+    }
 
     // Perspective Ground Grid
     if (state.showGrid) {
@@ -692,11 +711,15 @@ export class PoseViewport3D {
   constructor(containerEl, callbacks) {
     this.container = containerEl;
     this.onJointTapped = typeof callbacks === 'function' ? callbacks : callbacks?.onJointTapped;
+    this.onJointRotated = typeof callbacks === 'function' ? null : callbacks?.onJointRotated;
     this.onStatusChange = typeof callbacks === 'function' ? null : callbacks?.onStatusChange;
     this.onCustomBonesDiscovered = typeof callbacks === 'function' ? null : callbacks?.onCustomBonesDiscovered;
 
     this.disposed = false;
     this.currentModelKind = null;
+    this.currentState = null;
+    this.selectedJointId = null;
+    this.gizmoAttachedJointId = null;
     this.loadToken = 0;
     this.jointNodes = {};
     this.jointMarkers = {};
@@ -713,12 +736,12 @@ export class PoseViewport3D {
     this.height = h;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#14171f');
+    this.scene.background = new THREE.Color('#000000');
 
     this.camera = new THREE.PerspectiveCamera(38, w / h, 0.05, 100);
     this.camera.position.set(0.5, 0.9, 3.0);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
@@ -727,6 +750,24 @@ export class PoseViewport3D {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+
+    // Direct On-Screen 3D Joint Rotation Gizmo (Touch joint point -> rotate joint; Touch background -> orbit camera)
+    this.jointGizmo = new TransformControls(this.camera, this.renderer.domElement);
+    this.jointGizmo.setMode('rotate');
+    this.jointGizmo.setSpace('local');
+    this.jointGizmo.setSize(0.58);
+    this.jointGizmo.addEventListener('dragging-changed', (e) => {
+      this.controls.enabled = !e.value;
+    });
+    this.jointGizmo.addEventListener('objectChange', () => {
+      if (!this.gizmoAttachedJointId) return;
+      this.syncBoneToState(this.gizmoAttachedJointId);
+    });
+    this.jointGizmoNode = typeof this.jointGizmo.getHelper === 'function'
+      ? this.jointGizmo.getHelper()
+      : this.jointGizmo;
+    this.jointGizmoNode.visible = false;
+    this.scene.add(this.jointGizmoNode);
 
     this.ambLight = new THREE.AmbientLight('#b6c8e0', 0.65);
     this.keyLight = new THREE.DirectionalLight('#fff6e5', 2.3);
@@ -740,9 +781,42 @@ export class PoseViewport3D {
     this.scene.add(this.rigContainer);
 
     this.raycaster = new THREE.Raycaster();
-    this.bindTapPick();
+    this.bindTapAndDirectJointDrag();
     this.setupResizeObserver();
     this.animate();
+  }
+
+  attachJointGizmo(jid) {
+    const node = this.jointNodes[jid];
+    if (!node) {
+      this.detachJointGizmo();
+      return;
+    }
+    this.gizmoAttachedJointId = jid;
+    this.jointGizmo.attach(node);
+    this.jointGizmoNode.visible = true;
+  }
+
+  detachJointGizmo() {
+    this.gizmoAttachedJointId = null;
+    this.jointGizmo.detach();
+    this.jointGizmoNode.visible = false;
+  }
+
+  syncBoneToState(jid) {
+    const node = this.jointNodes[jid];
+    if (!node || !this.currentState) return;
+    const rest = node.userData.restQuat || new THREE.Quaternion();
+    const deltaQuat = rest.clone().invert().multiply(node.quaternion);
+    const euler = new THREE.Euler().setFromQuaternion(deltaQuat, 'XYZ');
+    const toDeg = 180 / Math.PI;
+    const angles = {
+      x: Math.round(euler.x * toDeg),
+      y: Math.round(euler.y * toDeg),
+      z: Math.round(euler.z * toDeg)
+    };
+    this.currentState.joints[jid] = angles;
+    this.onJointRotated?.(jid, angles);
   }
 
   setupResizeObserver() {
@@ -762,23 +836,118 @@ export class PoseViewport3D {
     this.resizeObserver.observe(this.container);
   }
 
-  bindTapPick() {
+  bindTapAndDirectJointDrag() {
     let downX = 0, downY = 0;
+    let directDragJointId = null;
+    let directStartAngles = null;
+    let directMoved = false;
     const dom = this.renderer.domElement;
-    dom.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
-    dom.addEventListener('pointerup', (e) => {
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+
+    const getHitJoint = (clientX, clientY) => {
       const rect = dom.getBoundingClientRect();
       const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
       );
       this.raycaster.setFromCamera(ndc, this.camera);
-      const hits = this.raycaster.intersectObjects(this.pickableMeshes, false);
+      const visibleDots = this.pickableMeshes.filter((m) => m.visible);
+      const hits = this.raycaster.intersectObjects(visibleDots, false);
       if (hits.length && hits[0].object.userData.jointId) {
-        this.onJointTapped?.(hits[0].object.userData.jointId);
+        return hits[0].object.userData.jointId;
+      }
+      return null;
+    };
+
+    dom.addEventListener('pointerdown', (e) => {
+      downX = e.clientX;
+      downY = e.clientY;
+      directDragJointId = null;
+      directMoved = false;
+
+      // If user is already grabbing a TransformControls rotation ring, let TransformControls handle it
+      if (this.jointGizmo.dragging || this.jointGizmo.axis) return;
+
+      const hitJid = getHitJoint(e.clientX, e.clientY);
+      if (hitJid) {
+        // User touched a joint point directly -> pause camera orbit & rotate this joint directly!
+        directDragJointId = hitJid;
+        this.controls.enabled = false;
+        const curAng = this.currentState?.joints?.[hitJid] || { x: 0, y: 0, z: 0 };
+        directStartAngles = { x: curAng.x || 0, y: curAng.y || 0, z: curAng.z || 0 };
+        this.selectedJointId = hitJid;
+        this.attachJointGizmo(hitJid);
+        this.updateJointMarkerHighlight(hitJid);
+        this.onJointTapped?.(hitJid);
       }
     });
+
+    dom.addEventListener('pointermove', (e) => {
+      if (!directDragJointId || !this.currentState) return;
+      const dx = e.clientX - downX;
+      const dy = e.clientY - downY;
+      if (Math.hypot(dx, dy) > 4) directMoved = true;
+      if (!directMoved) return;
+
+      // Vertical drag bends joint X (flexion), horizontal drag twists/spreads Y
+      const next = {
+        x: Math.max(-140, Math.min(140, Math.round(directStartAngles.x + dy * 0.75))),
+        y: Math.max(-180, Math.min(180, Math.round(directStartAngles.y + dx * 0.75))),
+        z: directStartAngles.z
+      };
+      this.currentState.joints[directDragJointId] = next;
+      this.applySingleJointRotation(directDragJointId, next);
+      this.onJointRotated?.(directDragJointId, next);
+    });
+
+    const endDirect = (e) => {
+      if (directDragJointId) {
+        directDragJointId = null;
+        this.controls.enabled = true;
+        return;
+      }
+      if (this.jointGizmo.dragging) return;
+      if (e && Math.hypot(e.clientX - downX, e.clientY - downY) <= 6) {
+        // Quick tap on empty background -> hide rotation rings so camera view is unobstructed
+        const hitJid = getHitJoint(e.clientX, e.clientY);
+        if (!hitJid) {
+          this.detachJointGizmo();
+        }
+      }
+    };
+
+    dom.addEventListener('pointerup', endDirect);
+    dom.addEventListener('pointercancel', () => {
+      if (directDragJointId) {
+        directDragJointId = null;
+        this.controls.enabled = true;
+      }
+    });
+  }
+
+  applySingleJointRotation(jid, a) {
+    const node = this.jointNodes[jid];
+    if (!node) return;
+    const rest = node.userData.restQuat || new THREE.Quaternion();
+    const deltaEuler = new THREE.Euler(
+      ((a.x || 0) * Math.PI) / 180,
+      ((a.y || 0) * Math.PI) / 180,
+      ((a.z || 0) * Math.PI) / 180,
+      'XYZ'
+    );
+    const deltaQuat = new THREE.Quaternion().setFromEuler(deltaEuler);
+    node.quaternion.copy(rest).multiply(deltaQuat);
+  }
+
+  updateJointMarkerHighlight(selectedJointId) {
+    for (const [jid, mat] of Object.entries(this.jointMarkerMats)) {
+      if (jid === selectedJointId) {
+        mat.color.set('#f97316');
+        mat.opacity = 0.98;
+      } else {
+        mat.color.set('#38bdf8');
+        mat.opacity = 0.72;
+      }
+    }
   }
 
   async loadCustomGLBFile(file, state, selectedJointId) {
@@ -790,6 +959,8 @@ export class PoseViewport3D {
   }
 
   sync(state, selectedJointId) {
+    this.currentState = state;
+    this.selectedJointId = selectedJointId;
     if (this.currentModelKind !== state.modelKind) {
       this.currentModelKind = state.modelKind;
       this.loadModelForKind(state.modelKind, state, selectedJointId);
@@ -860,6 +1031,7 @@ export class PoseViewport3D {
   }
 
   clearRig() {
+    this.detachJointGizmo();
     while (this.rigContainer.children.length) {
       this.rigContainer.remove(this.rigContainer.children[0]);
     }
@@ -937,13 +1109,16 @@ export class PoseViewport3D {
       pivot.userData.restQuat = pivot.quaternion.clone();
       this.jointNodes.head = pivot;
       this.rigContainer.add(pivot);
+      this.rigContainer.updateMatrixWorld(true);
+      this.attachJointMarker(pivot, 'head', 0.045);
     } else if (kind === 'hand' || kind === 'handLeft') {
       this.rigContainer.add(wrapper);
+      this.rigContainer.updateMatrixWorld(true);
       for (const [jid, aliases] of Object.entries(HAND_BONE_MAP)) {
         const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
         if (bone) {
           this.jointNodes[jid] = bone;
-          this.attachJointMarker(bone, jid, 0.009);
+          this.attachJointMarker(bone, jid, 0.036);
         }
       }
       // Fallback: if wrist bone wasn't matched, allow whole wrapper rotation
@@ -953,11 +1128,12 @@ export class PoseViewport3D {
       }
     } else if (kind === 'fullBody') {
       this.rigContainer.add(wrapper);
+      this.rigContainer.updateMatrixWorld(true);
       for (const [jid, aliases] of Object.entries(BODY_BONE_MAP)) {
         const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
         if (bone) {
           this.jointNodes[jid] = bone;
-          this.attachJointMarker(bone, jid, 3.8);
+          this.attachJointMarker(bone, jid, 0.048);
         }
       }
     } else if (kind === 'custom') {
@@ -965,6 +1141,7 @@ export class PoseViewport3D {
       pivot.add(wrapper);
       pivot.userData.restQuat = pivot.quaternion.clone();
       this.rigContainer.add(pivot);
+      this.rigContainer.updateMatrixWorld(true);
 
       const discovered = [{ id: 'root', name: '전체 회전', x: [-180, 180], y: [-180, 180], z: [-180, 180] }];
       this.jointNodes.root = pivot;
@@ -972,6 +1149,7 @@ export class PoseViewport3D {
       allBones.slice(0, 24).forEach((bone, idx) => {
         const jid = `bone_${idx}`;
         this.jointNodes[jid] = bone;
+        this.attachJointMarker(bone, jid, 0.038);
         discovered.push({
           id: jid,
           name: (bone.name || `관절 ${idx + 1}`).replace(/^mixamorig:?/i, '').slice(0, 14),
@@ -984,9 +1162,15 @@ export class PoseViewport3D {
     }
   }
 
-  attachJointMarker(bone, jid, radius) {
-    const mat = new THREE.MeshBasicMaterial({ color: '#9ca3af', transparent: true, opacity: 0.7, depthTest: false });
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 10), mat);
+  attachJointMarker(bone, jid, targetWorldRadius) {
+    // Compute exact local sphere radius so every joint point has consistent touchable size in world space
+    const worldScale = new THREE.Vector3(1, 1, 1);
+    bone.getWorldScale(worldScale);
+    const avgScale = Math.max(0.0005, (Math.abs(worldScale.x) + Math.abs(worldScale.y) + Math.abs(worldScale.z)) / 3);
+    const localRadius = targetWorldRadius / avgScale;
+
+    const mat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72, depthTest: false });
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(localRadius, 12, 12), mat);
     dot.userData.jointId = jid;
     dot.renderOrder = 10;
     bone.add(dot);
@@ -996,18 +1180,25 @@ export class PoseViewport3D {
   }
 
   applyPoseAndLighting(state, selectedJointId) {
+    // 0. Background Mode: Black / White / Transparent
+    const bgMode = state.bgMode || 'black';
+    this.container.classList.toggle('bg-checker', bgMode === 'transparent');
+    this.container.classList.toggle('bg-white', bgMode === 'white');
+    if (bgMode === 'transparent') {
+      this.scene.background = null;
+      this.renderer.setClearColor(0x000000, 0);
+    } else if (bgMode === 'white') {
+      this.scene.background = new THREE.Color('#ffffff');
+      this.renderer.setClearColor(0xffffff, 1);
+    } else {
+      this.scene.background = new THREE.Color('#000000');
+      this.renderer.setClearColor(0x000000, 1);
+    }
+
     // 1. Apply joint delta rotations cleanly onto restQuat
-    for (const [jid, node] of Object.entries(this.jointNodes)) {
+    for (const jid of Object.keys(this.jointNodes)) {
       const a = state.joints[jid] || { x: 0, y: 0, z: 0 };
-      const rest = node.userData.restQuat || new THREE.Quaternion();
-      const deltaEuler = new THREE.Euler(
-        (a.x * Math.PI) / 180,
-        (a.y * Math.PI) / 180,
-        (a.z * Math.PI) / 180,
-        'XYZ'
-      );
-      const deltaQuat = new THREE.Quaternion().setFromEuler(deltaEuler);
-      node.quaternion.copy(rest).multiply(deltaQuat);
+      this.applySingleJointRotation(jid, a);
     }
 
     // 2. Wireframe & Joint Dots visibility
@@ -1015,19 +1206,13 @@ export class PoseViewport3D {
     for (const mat of this.clayMaterials) {
       mat.wireframe = wire;
     }
-    const showDots = Boolean(state.showJointDots);
-    for (const [jid, dot] of Object.entries(this.jointMarkers)) {
+    const showDots = state.showJointDots !== false;
+    for (const dot of Object.values(this.jointMarkers)) {
       dot.visible = showDots;
-      const mat = this.jointMarkerMats[jid];
-      if (mat) {
-        if (jid === selectedJointId) {
-          mat.color.set('#f97316');
-          mat.opacity = 0.95;
-        } else {
-          mat.color.set('#94a3b8');
-          mat.opacity = 0.55;
-        }
-      }
+    }
+    this.updateJointMarkerHighlight(selectedJointId);
+    if (!showDots && this.gizmoAttachedJointId) {
+      this.detachJointGizmo();
     }
 
     // 3. Light Direction & Blender-style Orange Light Gizmo
@@ -1081,18 +1266,21 @@ export class PoseViewport3D {
   }
 
   snapshot() {
-    // Hide joint pick dots during snapshot for clean art reference capture
+    // Hide joint dots, rotation rings, and light gizmo? Keep light gizmo if user wanted it, hide joint dots & rotation gizmo for clean art reference capture
     const prevDots = {};
     for (const [jid, dot] of Object.entries(this.jointMarkers)) {
       prevDots[jid] = dot.visible;
       dot.visible = false;
     }
+    const prevGizmoVis = this.jointGizmoNode.visible;
+    this.jointGizmoNode.visible = false;
     this.renderer.render(this.scene, this.camera);
     const dom = this.renderer.domElement;
     const dataUrl = dom.toDataURL('image/png');
     for (const [jid, dot] of Object.entries(this.jointMarkers)) {
       dot.visible = prevDots[jid];
     }
+    this.jointGizmoNode.visible = prevGizmoVis;
     return {
       dataUrl,
       width: dom.width || this.width,
@@ -1110,6 +1298,8 @@ export class PoseViewport3D {
   dispose() {
     this.disposed = true;
     this.resizeObserver?.disconnect();
+    this.jointGizmo?.detach();
+    this.jointGizmo?.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

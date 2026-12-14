@@ -59,6 +59,7 @@ const state = {
   selectedBlockId: null,
   perspectiveSection: 'blocks',
   gizmoMode: 'translate', // 'translate' | 'scale' | 'rotate' | 'none'
+  expanded3D: false,
   poseState: createDefaultPoseState('hand'),
   selectedJointId: 'index1',
   customPoseBones: null,
@@ -1179,7 +1180,10 @@ function disposeActiveAux() {
 function closeAuxSheet() {
   disposeActiveAux();
   state.editing3DItemId = null;
-  document.getElementById('aux-sheet').classList.add('hidden');
+  state.expanded3D = false;
+  const sheet = document.getElementById('aux-sheet');
+  sheet.classList.remove('expanded-3d');
+  sheet.classList.add('hidden');
   canvasCtrl.restoreCanvasLift();
 }
 
@@ -1187,7 +1191,12 @@ function openAuxSheet(tab) {
   closeInspectorSheet();
   disposeActiveAux();
   state.activeAuxTab = tab;
-  document.getElementById('aux-sheet').classList.remove('hidden');
+  const sheet = document.getElementById('aux-sheet');
+  if (tab !== 'perspective' && tab !== 'pose') {
+    state.expanded3D = false;
+  }
+  sheet.classList.toggle('expanded-3d', state.expanded3D);
+  sheet.classList.remove('hidden');
   document.querySelectorAll('.sheet-tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.aux === tab);
   });
@@ -1236,19 +1245,28 @@ function renderPerspectiveSheet() {
         </div>
       </div>
 
-      <div id="p3d-viewport" class="viewport-3d">
+      <div id="p3d-viewport" class="viewport-3d ${state.expanded3D ? 'expanded' : ''}">
         <div class="viewport-3d-toolbar">
           <div class="vp-tool-group">
             <button class="vp-btn ${state.gizmoMode === 'translate' ? 'active' : ''}" data-gmode="translate">이동</button>
-            <button class="vp-btn ${state.gizmoMode === 'scale' ? 'active' : ''}" data-gmode="scale">크기·모양</button>
+            <button class="vp-btn ${state.gizmoMode === 'scale' ? 'active' : ''}" data-gmode="scale">크기</button>
             <button class="vp-btn ${state.gizmoMode === 'rotate' ? 'active' : ''}" data-gmode="rotate">회전</button>
-            <button class="vp-btn ${state.gizmoMode === 'none' ? 'active' : ''}" data-gmode="none">핸들숨김</button>
+            <button class="vp-btn ${state.gizmoMode === 'none' ? 'active' : ''}" data-gmode="none">숨김</button>
           </div>
           <div class="vp-tool-group">
-            <button id="p3d-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원표시</button>
+            <button id="p3d-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원</button>
+            <button id="p3d-expand-btn" class="vp-btn ${state.expanded3D ? 'active' : ''}">${state.expanded3D ? '기본크기' : '크게보기'}</button>
           </div>
         </div>
-        <span class="viewport-3d-hint">도형 클릭 후 화살표로 직접 위치·크기·모양 조절</span>
+        <div class="viewport-3d-bottombar">
+          <div class="vp-tool-group">
+            <button class="vp-btn ${(ps.bgMode || 'black') === 'black' ? 'active' : ''}" data-pbg="black">검정</button>
+            <button class="vp-btn ${ps.bgMode === 'white' ? 'active' : ''}" data-pbg="white">흰색</button>
+            <button class="vp-btn ${ps.bgMode === 'transparent' ? 'active' : ''}" data-pbg="transparent">투명</button>
+            <button class="vp-btn ${ps.bgMode === 'sky' ? 'active' : ''}" data-pbg="sky">하늘</button>
+          </div>
+          <span class="viewport-3d-hint">도형 탭: 이동·크기 · 배경 드래그: 시점</span>
+        </div>
       </div>
 
       <div id="p3d-snap-bar" class="snap-drag-bar hidden"></div>
@@ -1295,6 +1313,22 @@ function renderPerspectiveSheet() {
     e.currentTarget.classList.toggle('active', ps.showLightGizmo);
     activeViewport3D.sync(ps, state.selectedBlockId);
   };
+
+  body.querySelector('#p3d-expand-btn').onclick = (e) => {
+    state.expanded3D = !state.expanded3D;
+    document.getElementById('aux-sheet').classList.toggle('expanded-3d', state.expanded3D);
+    body.querySelector('#p3d-viewport').classList.toggle('expanded', state.expanded3D);
+    e.currentTarget.classList.toggle('active', state.expanded3D);
+    e.currentTarget.textContent = state.expanded3D ? '기본크기' : '크게보기';
+  };
+
+  body.querySelectorAll('[data-pbg]').forEach((btn) => {
+    btn.onclick = () => {
+      ps.bgMode = btn.dataset.pbg;
+      body.querySelectorAll('[data-pbg]').forEach((x) => x.classList.toggle('active', x === btn));
+      activeViewport3D.sync(ps, state.selectedBlockId);
+    };
+  });
 
   body.querySelector('#p3d-preset-castle').onclick = () => {
     state.perspectiveState = createFantasyCastlePreset();
@@ -1518,7 +1552,12 @@ function renderPerspectiveSheet() {
           ` : ''}
         </div>
       `;
-      ctrl.querySelector('#col-sky').oninput = (e) => { cur.skyColor = e.target.value; activeViewport3D.sync(cur, state.selectedBlockId); };
+      ctrl.querySelector('#col-sky').oninput = (e) => {
+        cur.skyColor = e.target.value;
+        cur.bgMode = 'sky';
+        body.querySelectorAll('[data-pbg]').forEach((x) => x.classList.toggle('active', x.dataset.pbg === 'sky'));
+        activeViewport3D.sync(cur, state.selectedBlockId);
+      };
       ctrl.querySelector('#col-ground').oninput = (e) => { cur.groundColor = e.target.value; activeViewport3D.sync(cur, state.selectedBlockId); };
       ctrl.querySelector('#tog-lgizmo').onclick = () => {
         cur.showLightGizmo = !cur.showLightGizmo;
@@ -1540,13 +1579,14 @@ function renderPerspectiveSheet() {
   renderPerspectiveControls();
 }
 
-// 2. Articulated Real 3D Pose Studio Sheet (WebXR Hand L/R, LeePerrySmith Head, Mixamo Xbot Body + Custom .glb + Image Copy)
+// 2. Articulated Real 3D Pose Studio Sheet (WebXR Hand L/R, LeePerrySmith Head, Mixamo Xbot Body + Direct Joint Drag + Bg Mode + Expand)
 function renderPoseSheet() {
   const body = document.getElementById('aux-content');
   const ps = state.poseState;
   if (typeof ps.showLightGizmo !== 'boolean') ps.showLightGizmo = true;
-  if (typeof ps.showJointDots !== 'boolean') ps.showJointDots = false;
+  if (typeof ps.showJointDots !== 'boolean') ps.showJointDots = true;
   if (typeof ps.showWireframe !== 'boolean') ps.showWireframe = false;
+  if (!ps.bgMode) ps.bgMode = 'black';
 
   const descs = getJointDescriptors(ps.modelKind, state.customPoseBones);
   if (!descs.some((d) => d.id === state.selectedJointId)) {
@@ -1568,18 +1608,26 @@ function renderPoseSheet() {
         <button id="pose-copy-img" class="secondary-btn" style="flex:1;">이미지 복사</button>
         <button id="pose-send-canvas" class="primary-btn" style="flex:1;">${state.editing3DItemId ? '3D 카드 업데이트' : '캔버스에 올리기'}</button>
       </div>
-      <div id="pose-viewport" class="viewport-3d">
+      <div id="pose-viewport" class="viewport-3d ${state.expanded3D ? 'expanded' : ''}">
         <div class="viewport-3d-toolbar">
           <div class="vp-tool-group">
             <button id="pose-dots-tog" class="vp-btn ${ps.showJointDots ? 'active' : ''}">관절점</button>
             <button id="pose-wire-tog" class="vp-btn ${ps.showWireframe ? 'active' : ''}">와이어</button>
           </div>
           <div class="vp-tool-group">
-            <button id="pose-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원표시</button>
+            <button id="pose-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원</button>
+            <button id="pose-expand-btn" class="vp-btn ${state.expanded3D ? 'active' : ''}">${state.expanded3D ? '기본크기' : '크게보기'}</button>
           </div>
         </div>
         <div id="pose-load-status" class="viewport-3d-status hidden"></div>
-        <span class="viewport-3d-hint">드래그: 회전 · 핀치: 확대 · 관절점 ON 시 부위 직접 선택</span>
+        <div class="viewport-3d-bottombar">
+          <div class="vp-tool-group">
+            <button class="vp-btn ${ps.bgMode === 'black' ? 'active' : ''}" data-pose-bg="black">검정</button>
+            <button class="vp-btn ${ps.bgMode === 'white' ? 'active' : ''}" data-pose-bg="white">흰색</button>
+            <button class="vp-btn ${ps.bgMode === 'transparent' ? 'active' : ''}" data-pose-bg="transparent">투명</button>
+          </div>
+          <span class="viewport-3d-hint">관절점 드래그: 관절 · 배경 드래그: 시점</span>
+        </div>
       </div>
       <div id="pose-snap-bar" class="snap-drag-bar hidden"></div>
       <div class="panel-row">
@@ -1598,8 +1646,18 @@ function renderPoseSheet() {
     onJointTapped: (jointId) => {
       state.selectedJointId = jointId;
       state.poseLightMode = false;
-      activeViewport3D.sync(state.poseState, state.selectedJointId);
       renderPoseControls();
+    },
+    onJointRotated: (jointId, angles) => {
+      if (jointId !== state.selectedJointId) {
+        state.selectedJointId = jointId;
+        state.poseLightMode = false;
+        renderPoseControls();
+        return;
+      }
+      syncSliderDisplay(body, 'j-x', angles.x, '°');
+      syncSliderDisplay(body, 'j-y', angles.y, '°');
+      syncSliderDisplay(body, 'j-z', angles.z, '°');
     },
     onStatusChange: (msg) => {
       if (!statusEl) return;
@@ -1638,6 +1696,22 @@ function renderPoseSheet() {
     if (state.poseLightMode) renderPoseControls();
   };
 
+  body.querySelector('#pose-expand-btn').onclick = (e) => {
+    state.expanded3D = !state.expanded3D;
+    document.getElementById('aux-sheet').classList.toggle('expanded-3d', state.expanded3D);
+    body.querySelector('#pose-viewport').classList.toggle('expanded', state.expanded3D);
+    e.currentTarget.classList.toggle('active', state.expanded3D);
+    e.currentTarget.textContent = state.expanded3D ? '기본크기' : '크게보기';
+  };
+
+  body.querySelectorAll('[data-pose-bg]').forEach((btn) => {
+    btn.onclick = () => {
+      ps.bgMode = btn.dataset.poseBg;
+      body.querySelectorAll('[data-pose-bg]').forEach((x) => x.classList.toggle('active', x === btn));
+      activeViewport3D.sync(ps, state.selectedJointId);
+    };
+  });
+
   body.querySelector('#pose-load-glb').onclick = () => {
     const inp = document.getElementById('input-custom-glb');
     inp.value = '';
@@ -1656,11 +1730,13 @@ function renderPoseSheet() {
       const keepGizmo = ps.showLightGizmo;
       const keepDots = ps.showJointDots;
       const keepWire = ps.showWireframe;
+      const keepBg = ps.bgMode;
       state.customPoseBones = null;
       state.poseState = createDefaultPoseState(b.dataset.mk);
       state.poseState.showLightGizmo = keepGizmo;
       state.poseState.showJointDots = keepDots;
       state.poseState.showWireframe = keepWire;
+      state.poseState.bgMode = keepBg;
       state.selectedJointId = getJointDescriptors(b.dataset.mk)[0].id;
       renderPoseSheet();
     };
@@ -1775,6 +1851,9 @@ function renderPoseSheet() {
       b.onclick = () => {
         state.selectedJointId = b.dataset.jid;
         activeViewport3D.sync(cur, state.selectedJointId);
+        if (cur.showJointDots !== false) {
+          activeViewport3D.attachJointGizmo(state.selectedJointId);
+        }
         renderPoseControls();
       };
     });
@@ -2226,56 +2305,101 @@ function renderPaletteSheet() {
   }
 }
 
-// 4. Multi-Source Online Reference Recommender Sheet (Openverse, Art Institute, Cleveland, Wikimedia, The Met)
+// 4. Multi-Source Online Reference Recommender + Direct Internet Web Search Hub
 function renderOnlineSheet() {
   const body = document.getElementById('aux-content');
   if (!navigator.onLine) {
-    body.innerHTML = '<div class="panel-card"><div class="panel-title">현재 오프라인 상태입니다</div><div class="panel-sub">인터넷에 연결되면 Openverse · 미술관 · Wikimedia 공개 레퍼런스를 검색할 수 있습니다.</div></div>';
+    body.innerHTML = '<div class="panel-card"><div class="panel-title">현재 오프라인 상태입니다</div><div class="panel-sub">인터넷에 연결되면 Openverse · 미술관 · Wikimedia · 웹 검색을 사용할 수 있습니다.</div></div>';
     return;
   }
+
+  const isWebTab = state.onlineSourceFilter === 'web';
 
   body.innerHTML = `
     <div class="panel-stack">
       <div class="panel-row">
         <input id="online-q" class="text-input" value="${escapeHtml(state.onlineQuery)}" placeholder="한글·영어 검색 (예: 절벽, 손, 성, misty forest)" />
-        <button id="online-go" class="primary-btn">검색</button>
+        <button id="online-go" class="primary-btn">${isWebTab ? '구글검색' : '검색'}</button>
       </div>
       <div class="seg-bar">
-        ${[['all', '전체'], ['photo', '실사 사진'], ['museum', '미술관 명화'], ['wiki', '위키']].map(([k, lbl]) =>
+        ${[['all', '전체'], ['photo', '사진'], ['museum', '미술관'], ['wiki', '위키'], ['web', '인터넷 검색']].map(([k, lbl]) =>
           `<button class="seg-btn ${state.onlineSourceFilter === k ? 'active' : ''}" data-src-filter="${k}">${lbl}</button>`
         ).join('')}
       </div>
-      <button id="online-mood" class="secondary-btn">현재 색감(${sketchEngine.color}) 분위기 자료 추천</button>
-      <div class="chip-scroll">
-        ${FANTASY_PRESETS.map((p) => `<button class="chip-sel" data-preset-q="${escapeHtml(p.query)}">${p.label}</button>`).join('')}
-      </div>
-      <div id="online-results">
-        ${state.onlineLoading && !state.onlineResults.length ? '<div class="panel-sub" style="padding:16px;text-align:center;">5개 오픈소스 라이브러리에서 레퍼런스 찾는 중...</div>' : ''}
-        ${!state.onlineLoading && !state.onlineResults.length ? '<div class="panel-sub" style="padding:16px;text-align:center;">위 테마를 누르거나 한글·영어 키워드로 검색하세요. (Openverse 사진 + 시카고·클리블랜드·메트로폴리탄 미술관 + 위키)</div>' : ''}
-        ${state.onlineResults.length ? `
-          <div class="panel-sub" style="margin-bottom:6px;">검색 결과 ${state.onlineResults.length}장 · 탭하면 캔버스에 바로 올라갑니다</div>
-          <div class="ref-grid">
-            ${state.onlineResults.map((r, i) => `
-              <div class="ref-result" data-ref-idx="${i}">
-                <img src="${r.thumbUrl}" loading="lazy" alt="${escapeHtml(r.title)}" />
-                <div class="ref-result-title">${escapeHtml(r.title)}</div>
-                <div class="ref-result-src">${escapeHtml(r.source)} · 탭하여 추가</div>
-              </div>
-            `).join('')}
+      ${isWebTab ? `
+        <div class="panel-card">
+          <div class="panel-title">바로 인터넷 이미지 검색</div>
+          <div class="panel-sub">위 검색창에 키워드를 입력하고 원하는 사이트를 누르세요. 찾은 이미지를 꾹 눌러 '복사'한 뒤 아래 버튼으로 캔버스에 바로 올릴 수 있습니다.</div>
+          <div class="web-search-grid">
+            <button class="web-engine-btn" data-web-engine="google">Google 이미지<span>가장 방대한 자료 검색</span></button>
+            <button class="web-engine-btn" data-web-engine="pinterest">Pinterest<span>일러스트·배경 컨셉</span></button>
+            <button class="web-engine-btn" data-web-engine="artstation">ArtStation<span>판타지·배경 원화</span></button>
+            <button class="web-engine-btn" data-web-engine="unsplash">Unsplash<span>고화질 무료 실사</span></button>
+            <button class="web-engine-btn" data-web-engine="pixabay">Pixabay<span>무료 풍경·인물 사진</span></button>
+            <button class="web-engine-btn" data-web-engine="ddg">DuckDuckGo 이미지<span>빠른 웹 이미지 검색</span></button>
           </div>
-          ${state.onlineHasMore ? `
-            <button id="online-more" class="secondary-btn" style="width:100%;margin-top:10px;" ${state.onlineLoading ? 'disabled' : ''}>
-              ${state.onlineLoading ? '불러오는 중...' : '더 불러오기'}
-            </button>
+        </div>
+        <div class="panel-card">
+          <div class="panel-title">웹에서 찾은 이미지 캔버스에 바로 올리기</div>
+          <button id="web-paste-clipboard" class="primary-btn" style="width:100%;">복사한 이미지 바로 붙여넣기 (클립보드)</button>
+          <div class="panel-sub">또는 이미지 주소(URL)를 붙여넣어 바로 추가할 수 있습니다.</div>
+          <div class="panel-row">
+            <input id="web-img-url" class="text-input" placeholder="https://... 이미지 주소 붙여넣기" />
+            <button id="web-img-url-add" class="secondary-btn">추가</button>
+          </div>
+        </div>
+      ` : `
+        <button id="online-mood" class="secondary-btn">현재 색감(${sketchEngine.color}) 분위기 자료 추천</button>
+        <div class="chip-scroll">
+          ${FANTASY_PRESETS.map((p) => `<button class="chip-sel" data-preset-q="${escapeHtml(p.query)}">${p.label}</button>`).join('')}
+        </div>
+        <div id="online-results">
+          ${state.onlineLoading && !state.onlineResults.length ? '<div class="panel-sub" style="padding:16px;text-align:center;">5개 오픈소스 라이브러리에서 레퍼런스 찾는 중...</div>' : ''}
+          ${!state.onlineLoading && !state.onlineResults.length ? '<div class="panel-sub" style="padding:16px;text-align:center;">위 테마를 누르거나 한글·영어 키워드로 검색하세요. 원하는 이미지가 없으면 [인터넷 검색] 탭에서 구글·핀터레스트로 바로 찾을 수 있습니다.</div>' : ''}
+          ${state.onlineResults.length ? `
+            <div class="panel-sub" style="margin-bottom:6px;">검색 결과 ${state.onlineResults.length}장 · 탭하면 캔버스에 바로 올라갑니다</div>
+            <div class="ref-grid">
+              ${state.onlineResults.map((r, i) => `
+                <div class="ref-result" data-ref-idx="${i}">
+                  <img src="${r.thumbUrl}" loading="lazy" alt="${escapeHtml(r.title)}" />
+                  <div class="ref-result-title">${escapeHtml(r.title)}</div>
+                  <div class="ref-result-src">${escapeHtml(r.source)} · 탭하여 추가</div>
+                </div>
+              `).join('')}
+            </div>
+            ${state.onlineHasMore ? `
+              <button id="online-more" class="secondary-btn" style="width:100%;margin-top:10px;" ${state.onlineLoading ? 'disabled' : ''}>
+                ${state.onlineLoading ? '불러오는 중...' : '더 불러오기'}
+              </button>
+            ` : ''}
           ` : ''}
-        ` : ''}
-      </div>
+        </div>
+      `}
     </div>
   `;
+
+  const openWebEngine = (engine, rawQ) => {
+    const q = (rawQ || '').trim() || 'fantasy landscape concept art';
+    state.onlineQuery = (rawQ || '').trim();
+    const enc = encodeURIComponent(q);
+    const urls = {
+      google: `https://www.google.com/search?tbm=isch&q=${enc}`,
+      pinterest: `https://www.pinterest.com/search/pins/?q=${enc}`,
+      artstation: `https://www.artstation.com/search?sort_by=relevance&query=${enc}`,
+      unsplash: `https://unsplash.com/s/photos/${encodeURIComponent(q.replace(/\s+/g, '-'))}`,
+      pixabay: `https://pixabay.com/images/search/${enc}/`,
+      ddg: `https://duckduckgo.com/?q=${enc}&iax=images&ia=images`
+    };
+    window.open(urls[engine] || urls.google, '_blank', 'noopener');
+  };
 
   const runSearch = async (q, append = false) => {
     const trimmed = (q || '').trim();
     if (!trimmed) return;
+    if (state.onlineSourceFilter === 'web') {
+      openWebEngine('google', trimmed);
+      return;
+    }
     state.onlineQuery = trimmed;
     if (!append) {
       state.onlinePage = 1;
@@ -2302,17 +2426,77 @@ function renderOnlineSheet() {
 
   body.querySelector('#online-go').onclick = () => runSearch(body.querySelector('#online-q').value, false);
   body.querySelector('#online-q').onkeydown = (e) => { if (e.key === 'Enter') runSearch(e.target.value, false); };
-  body.querySelector('#online-mood').onclick = () => runSearch(suggestedQueryForColor(sketchEngine.color), false);
-  body.querySelectorAll('[data-preset-q]').forEach((b) => {
-    b.onclick = () => runSearch(b.dataset.presetQ, false);
-  });
 
   body.querySelectorAll('[data-src-filter]').forEach((b) => {
     b.onclick = () => {
       state.onlineSourceFilter = b.dataset.srcFilter;
-      if (state.onlineQuery.trim()) runSearch(state.onlineQuery, false);
-      else renderOnlineSheet();
+      if (state.onlineSourceFilter !== 'web' && state.onlineQuery.trim()) {
+        runSearch(state.onlineQuery, false);
+      } else {
+        renderOnlineSheet();
+      }
     };
+  });
+
+  if (isWebTab) {
+    body.querySelectorAll('[data-web-engine]').forEach((b) => {
+      b.onclick = () => openWebEngine(b.dataset.webEngine, body.querySelector('#online-q').value);
+    });
+
+    body.querySelector('#web-paste-clipboard').onclick = async () => {
+      if (!navigator.clipboard || !navigator.clipboard.read) {
+        showToast('브라우저에서 클립보드 읽기를 지원하지 않습니다. 아래 URL 입력을 사용해 주세요.');
+        return;
+      }
+      try {
+        const items = await navigator.clipboard.read();
+        for (const clipItem of items) {
+          const imgType = clipItem.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await clipItem.getType(imgType);
+            const file = new File([blob], 'clipboard.png', { type: imgType });
+            const res = await fileToResizedDataURL(file);
+            addSingleImageToCanvas(res.dataUrl, res.width, res.height, '웹 복사 이미지');
+            showToast('클립보드 이미지를 캔버스에 추가했습니다.');
+            return;
+          }
+        }
+        // Fallback: check if clipboard holds an image URL string
+        const txt = await navigator.clipboard.readText().catch(() => '');
+        if (txt && /^https?:\/\//i.test(txt.trim())) {
+          const res = await fetchImageAsDataURL(txt.trim());
+          addSingleImageToCanvas(res.dataUrl, res.width, res.height, '웹 이미지');
+          showToast('클립보드 URL 이미지를 캔버스에 추가했습니다.');
+          return;
+        }
+        showToast('클립보드에 복사된 이미지가 없습니다.');
+      } catch {
+        showToast('클립보드 접근이 거부되었습니다. 사파리에서 허용하거나 URL을 붙여넣어 주세요.');
+      }
+    };
+
+    body.querySelector('#web-img-url-add').onclick = async () => {
+      const rawUrl = body.querySelector('#web-img-url').value.trim();
+      if (!/^https?:\/\//i.test(rawUrl)) {
+        showToast('http:// 또는 https:// 로 시작하는 이미지 주소를 입력해 주세요.');
+        return;
+      }
+      showToast('웹 이미지를 불러오는 중...');
+      try {
+        const res = await fetchImageAsDataURL(rawUrl);
+        addSingleImageToCanvas(res.dataUrl, res.width, res.height, '웹 이미지');
+        body.querySelector('#web-img-url').value = '';
+        showToast('웹 이미지를 캔버스에 추가했습니다.');
+      } catch {
+        showToast('이미지를 불러올 수 없는 주소입니다. 이미지를 직접 복사해서 붙여넣어 주세요.');
+      }
+    };
+    return;
+  }
+
+  body.querySelector('#online-mood').onclick = () => runSearch(suggestedQueryForColor(sketchEngine.color), false);
+  body.querySelectorAll('[data-preset-q]').forEach((b) => {
+    b.onclick = () => runSearch(b.dataset.presetQ, false);
   });
 
   const moreBtn = body.querySelector('#online-more');

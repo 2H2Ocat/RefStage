@@ -86,16 +86,24 @@
       </div>
       <!-- Pointer Capture Layer for Drawing / Smudge / Eyedropper -->
       <div id="draw-capture-layer" class="hidden"></div>
-      <!-- Measurement Tools (Ruler / Proportion / Protractor) Overlay -->
+      <!-- Measurement Tools (Multi-Instance Ruler / Proportion / Protractor) Overlay -->
       <svg id="measure-overlay" class="hidden"></svg>
       <div id="measure-hud" class="hidden">
-        <div class="seg-bar measure-tabs">
-          <button class="seg-btn active" data-mtool="ruler">자</button>
-          <button class="seg-btn" data-mtool="proportion">비율·등신</button>
-          <button class="seg-btn" data-mtool="protractor">각도기</button>
+        <div class="measure-top-row">
+          <div class="measure-add-group">
+            <button id="m-add-ruler" class="mini-btn">+ 자</button>
+            <button id="m-add-prop" class="mini-btn">+ 비율</button>
+            <button id="m-add-prot" class="mini-btn">+ 각도기</button>
+            <button id="m-clone" class="mini-btn accent-mini" title="선택한 자·각도기를 같은 각도로 복제">복제(평행)</button>
+          </div>
+          <div class="measure-add-group">
+            <button id="m-keep-vis" class="mini-btn" title="다른 도구에서도 자·각도기 표시 유지">항상표시</button>
+            <button id="m-del-one" class="mini-btn danger">삭제</button>
+            <button id="m-del-all" class="mini-btn danger">비움</button>
+          </div>
         </div>
         <div class="measure-info-row">
-          <span id="measure-readout">길이 120px | 0.0°</span>
+          <span id="measure-readout">자 1 | 길이 180px · 0.0°</span>
           <div id="measure-extra-controls" class="ruler-steps"></div>
         </div>
       </div>

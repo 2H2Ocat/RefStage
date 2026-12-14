@@ -41,20 +41,14 @@ export class InfiniteCanvasController {
     this.sheetLiftX = 0;
     this.sheetLiftY = 0;
 
-    // Measurement Tool Suite State ('ruler' | 'proportion' | 'protractor')
-    this.measureMode = 'ruler';
-    this.proportionCompareMode = false; // false = 등신 눈금, true = A:B 두 선분 비교
-    this.rulerA = { x: 70, y: 200 };
-    this.rulerB = { x: 250, y: 200 };
-    this.propA1 = { x: 90, y: 150 };
-    this.propA2 = { x: 90, y: 220 };
-    this.propB1 = { x: 190, y: 150 };
-    this.propB2 = { x: 190, y: 263 };
-    this.propSegments = 8;
-    this.protVertex = { x: 160, y: 270 };
-    this.protArmA = { x: 275, y: 270 };
-    this.protArmB = { x: 235, y: 155 };
-    this.draggingMeasureHandle = null;
+    // Multi-Instance Measurement Tool Suite (Multiple Rulers, Proportions, Protractors simultaneously)
+    this.measurePalette = ['#38bdf8', '#fb923c', '#4ade80', '#f472b6', '#facc15', '#a78bfa'];
+    this.measureSeq = 0;
+    this.measureTools = [];
+    this.selectedMeasureId = null;
+    this.keepMeasureOverlay = false;
+    this.draggingMeasure = null;
+    this.addMeasureTool('ruler', false);
 
     this.bindViewportEvents();
     this.bindDrawEvents();
@@ -307,9 +301,11 @@ export class InfiniteCanvasController {
     this.drawCaptureLayer.classList.toggle('hidden', !captureOn);
 
     const measureOn = mode === 'measure';
-    this.measureSvg.classList.toggle('hidden', !measureOn);
+    const showMeasureSvg = measureOn || (this.keepMeasureOverlay && this.measureTools.length > 0);
+    this.measureSvg.classList.toggle('hidden', !showMeasureSvg);
+    this.measureSvg.classList.toggle('passthrough', !measureOn && this.keepMeasureOverlay);
     this.measureHud.classList.toggle('hidden', !measureOn);
-    if (measureOn) this.renderMeasureTool();
+    if (showMeasureSvg) this.renderMeasureTool();
 
     this.imagesLayer.innerHTML = '';
     const sorted = [...board.items].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
@@ -732,6 +728,7 @@ export class InfiniteCanvasController {
         if (this.activeCardDragCleanup) {
           this.activeCardDragCleanup();
         }
+        this.draggingMeasure = null;
         // Hide eyedropper loupe
         this.loupeEl.classList.add('hidden');
 
@@ -956,128 +953,292 @@ export class InfiniteCanvasController {
     });
   }
 
-  // --- Measurement Tool Suite: 1) Straight Ruler, 2) Proportion / Head-Units & A:B Ratio, 3) 3-Point Protractor ---
+  // --- Multi-Instance Measurement Tool Suite: Multiple Rulers (Parallel Clone!), Proportions & Protractors ---
+
+  addMeasureTool(type = 'ruler', shouldRender = true) {
+    this.measureSeq += 1;
+    const color = this.measurePalette[(this.measureSeq - 1) % this.measurePalette.length];
+    const r = this.viewportEl?.getBoundingClientRect();
+    const cx = Math.max(120, Math.min(340, (r?.width || 360) * 0.5));
+    const cy = Math.max(170, Math.min(460, (r?.height || 640) * 0.44));
+    const jitter = ((this.measureTools.length % 5) - 2) * 22;
+    const id = `mt_${this.measureSeq}_${Date.now()}`;
+
+    let tool;
+    if (type === 'ruler') {
+      tool = {
+        id,
+        type: 'ruler',
+        num: this.measureSeq,
+        color,
+        a: { x: cx - 85 + jitter, y: cy + jitter },
+        b: { x: cx + 95 + jitter, y: cy + jitter }
+      };
+    } else if (type === 'proportion') {
+      tool = {
+        id,
+        type: 'proportion',
+        num: this.measureSeq,
+        color,
+        compareMode: false,
+        segments: 8,
+        a1: { x: cx - 45 + jitter, y: cy - 90 },
+        a2: { x: cx - 45 + jitter, y: cy - 25 },
+        b1: { x: cx + 45 + jitter, y: cy - 90 },
+        b2: { x: cx + 45 + jitter, y: cy + 25 }
+      };
+    } else {
+      tool = {
+        id,
+        type: 'protractor',
+        num: this.measureSeq,
+        color,
+        v: { x: cx - 20 + jitter, y: cy + 35 + jitter },
+        a: { x: cx + 95 + jitter, y: cy + 35 + jitter },
+        b: { x: cx + 55 + jitter, y: cy - 75 + jitter }
+      };
+    }
+    this.measureTools.push(tool);
+    this.selectedMeasureId = tool.id;
+    if (shouldRender) this.renderMeasureTool();
+    return tool;
+  }
+
+  cloneSelectedMeasureTool() {
+    const src = this.measureTools.find((t) => t.id === this.selectedMeasureId) || this.measureTools[this.measureTools.length - 1];
+    if (!src) {
+      this.addMeasureTool('ruler', true);
+      return;
+    }
+    this.measureSeq += 1;
+    const color = this.measurePalette[(this.measureSeq - 1) % this.measurePalette.length];
+    const clone = JSON.parse(JSON.stringify(src));
+    clone.id = `mt_${this.measureSeq}_${Date.now()}`;
+    clone.num = this.measureSeq;
+    clone.color = color;
+
+    // Offset slightly perpendicular/diagonal while keeping EXACT angle & length so user can check parallel lines!
+    const offX = 28;
+    const offY = 34;
+    if (clone.type === 'ruler') {
+      clone.a.x += offX; clone.a.y += offY;
+      clone.b.x += offX; clone.b.y += offY;
+    } else if (clone.type === 'proportion') {
+      clone.a1.x += offX; clone.a1.y += offY;
+      clone.a2.x += offX; clone.a2.y += offY;
+      clone.b1.x += offX; clone.b1.y += offY;
+      clone.b2.x += offX; clone.b2.y += offY;
+    } else {
+      clone.v.x += offX; clone.v.y += offY;
+      clone.a.x += offX; clone.a.y += offY;
+      clone.b.x += offX; clone.b.y += offY;
+    }
+
+    this.measureTools.push(clone);
+    this.selectedMeasureId = clone.id;
+    this.renderMeasureTool();
+  }
+
+  deleteSelectedMeasureTool() {
+    if (!this.measureTools.length) return;
+    this.measureTools = this.measureTools.filter((t) => t.id !== this.selectedMeasureId);
+    this.selectedMeasureId = this.measureTools[this.measureTools.length - 1]?.id || null;
+    this.renderMeasureTool();
+  }
+
+  clearAllMeasureTools() {
+    this.measureTools = [];
+    this.selectedMeasureId = null;
+    this.renderMeasureTool();
+  }
+
+  pointToSegmentDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-4) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
 
   bindMeasureEvents() {
-    document.querySelectorAll('[data-mtool]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.measureMode = btn.dataset.mtool;
-        document.querySelectorAll('[data-mtool]').forEach((b) => b.classList.toggle('active', b === btn));
-        this.renderMeasureTool();
-      });
+    document.getElementById('m-add-ruler')?.addEventListener('click', () => this.addMeasureTool('ruler', true));
+    document.getElementById('m-add-prop')?.addEventListener('click', () => this.addMeasureTool('proportion', true));
+    document.getElementById('m-add-prot')?.addEventListener('click', () => this.addMeasureTool('protractor', true));
+    document.getElementById('m-clone')?.addEventListener('click', () => this.cloneSelectedMeasureTool());
+    document.getElementById('m-del-one')?.addEventListener('click', () => this.deleteSelectedMeasureTool());
+    document.getElementById('m-del-all')?.addEventListener('click', () => this.clearAllMeasureTools());
+    document.getElementById('m-keep-vis')?.addEventListener('click', (e) => {
+      this.keepMeasureOverlay = !this.keepMeasureOverlay;
+      e.currentTarget.classList.toggle('active-toggle', this.keepMeasureOverlay);
+      this.renderMeasureTool();
     });
 
     const svg = this.measureSvg;
     svg.addEventListener('pointerdown', (e) => {
+      if (this.getToolMode() !== 'measure') return;
+      if (this.isPinchZooming || this.activePointers.size >= 2) return;
+
       const r = svg.getBoundingClientRect();
       const x = e.clientX - r.left;
       const y = e.clientY - r.top;
 
-      const candidates = this.getActiveMeasureHandles();
-      let bestKey = null;
-      let bestDist = 36;
-      for (const [key, pt] of candidates) {
-        const d = Math.hypot(x - pt.x, y - pt.y);
-        if (d < bestDist) {
-          bestDist = d;
-          bestKey = key;
+      // 1. Check all endpoints/vertices across ALL active tools (preferring topmost / selected)
+      let hit = null;
+      let bestDist = 34;
+
+      const ordered = [...this.measureTools].sort((a, b) => (a.id === this.selectedMeasureId ? 1 : 0) - (b.id === this.selectedMeasureId ? 1 : 0));
+      for (let i = ordered.length - 1; i >= 0; i--) {
+        const t = ordered[i];
+        const pts = t.type === 'ruler'
+          ? [['a', t.a], ['b', t.b]]
+          : t.type === 'proportion'
+            ? (t.compareMode ? [['a1', t.a1], ['a2', t.a2], ['b1', t.b1], ['b2', t.b2]] : [['a1', t.a1], ['a2', t.a2]])
+            : [['v', t.v], ['a', t.a], ['b', t.b]];
+
+        for (const [key, pt] of pts) {
+          const d = Math.hypot(x - pt.x, y - pt.y);
+          if (d < bestDist) {
+            bestDist = d;
+            hit = { toolId: t.id, key, startX: x, startY: y, snapshot: JSON.parse(JSON.stringify(t)) };
+          }
         }
       }
 
-      // Also allow dragging the whole ruler body if grabbed near midpoint
-      if (!bestKey && this.measureMode === 'ruler') {
-        const midX = (this.rulerA.x + this.rulerB.x) * 0.5;
-        const midY = (this.rulerA.y + this.rulerB.y) * 0.5;
-        if (Math.hypot(x - midX, y - midY) < 36) {
-          bestKey = 'rulerBody';
-          this._rulerBodyStart = { x, y, ax: this.rulerA.x, ay: this.rulerA.y, bx: this.rulerB.x, by: this.rulerB.y };
+      // 2. If no handle hit, allow dragging the BODY of any ruler/proportion/protractor to slide it while keeping exact angle!
+      if (!hit) {
+        let bodyDist = 24;
+        for (let i = ordered.length - 1; i >= 0; i--) {
+          const t = ordered[i];
+          let d = Infinity;
+          if (t.type === 'ruler') {
+            d = this.pointToSegmentDist(x, y, t.a.x, t.a.y, t.b.x, t.b.y);
+          } else if (t.type === 'proportion') {
+            d = this.pointToSegmentDist(x, y, t.a1.x, t.a1.y, t.a2.x, t.a2.y);
+            if (t.compareMode) {
+              d = Math.min(d, this.pointToSegmentDist(x, y, t.b1.x, t.b1.y, t.b2.x, t.b2.y));
+            }
+          } else if (t.type === 'protractor') {
+            d = Math.min(
+              this.pointToSegmentDist(x, y, t.v.x, t.v.y, t.a.x, t.a.y),
+              this.pointToSegmentDist(x, y, t.v.x, t.v.y, t.b.x, t.b.y)
+            );
+          }
+          if (d < bodyDist) {
+            bodyDist = d;
+            hit = { toolId: t.id, key: 'body', startX: x, startY: y, snapshot: JSON.parse(JSON.stringify(t)) };
+          }
         }
       }
 
-      this.draggingMeasureHandle = bestKey;
-      if (bestKey) {
+      if (hit) {
+        this.selectedMeasureId = hit.toolId;
+        this.draggingMeasure = hit;
+        this.renderMeasureTool();
         try { svg.setPointerCapture(e.pointerId); } catch {}
       }
     });
 
     svg.addEventListener('pointermove', (e) => {
-      if (!this.draggingMeasureHandle) return;
+      if (!this.draggingMeasure || this.isPinchZooming || this.activePointers.size >= 2) return;
+      const tool = this.measureTools.find((t) => t.id === this.draggingMeasure.toolId);
+      if (!tool) return;
+
       const r = svg.getBoundingClientRect();
       const x = Math.max(12, Math.min(r.width - 12, e.clientX - r.left));
-      const y = Math.max(54, Math.min(r.height - 90, e.clientY - r.top));
-      const k = this.draggingMeasureHandle;
+      const y = Math.max(54, Math.min(r.height - 76, e.clientY - r.top));
+      const { key, startX, startY, snapshot } = this.draggingMeasure;
+      const dx = x - startX;
+      const dy = y - startY;
 
-      if (k === 'rulerA') this.rulerA = { x, y };
-      else if (k === 'rulerB') this.rulerB = { x, y };
-      else if (k === 'rulerBody' && this._rulerBodyStart) {
-        const dx = x - this._rulerBodyStart.x;
-        const dy = y - this._rulerBodyStart.y;
-        this.rulerA = { x: this._rulerBodyStart.ax + dx, y: this._rulerBodyStart.ay + dy };
-        this.rulerB = { x: this._rulerBodyStart.bx + dx, y: this._rulerBodyStart.by + dy };
-      } else if (k === 'propA1') this.propA1 = { x, y };
-      else if (k === 'propA2') this.propA2 = { x, y };
-      else if (k === 'propB1') this.propB1 = { x, y };
-      else if (k === 'propB2') this.propB2 = { x, y };
-      else if (k === 'protV') {
-        const dx = x - this.protVertex.x;
-        const dy = y - this.protVertex.y;
-        this.protVertex = { x, y };
-        this.protArmA = { x: this.protArmA.x + dx, y: this.protArmA.y + dy };
-        this.protArmB = { x: this.protArmB.x + dx, y: this.protArmB.y + dy };
-      } else if (k === 'protA') this.protArmA = { x, y };
-      else if (k === 'protB') this.protArmB = { x, y };
+      if (key === 'body') {
+        if (tool.type === 'ruler') {
+          tool.a = { x: snapshot.a.x + dx, y: snapshot.a.y + dy };
+          tool.b = { x: snapshot.b.x + dx, y: snapshot.b.y + dy };
+        } else if (tool.type === 'proportion') {
+          tool.a1 = { x: snapshot.a1.x + dx, y: snapshot.a1.y + dy };
+          tool.a2 = { x: snapshot.a2.x + dx, y: snapshot.a2.y + dy };
+          tool.b1 = { x: snapshot.b1.x + dx, y: snapshot.b1.y + dy };
+          tool.b2 = { x: snapshot.b2.x + dx, y: snapshot.b2.y + dy };
+        } else {
+          tool.v = { x: snapshot.v.x + dx, y: snapshot.v.y + dy };
+          tool.a = { x: snapshot.a.x + dx, y: snapshot.a.y + dy };
+          tool.b = { x: snapshot.b.x + dx, y: snapshot.b.y + dy };
+        }
+      } else if (tool.type === 'protractor' && key === 'v') {
+        tool.v = { x, y };
+        tool.a = { x: snapshot.a.x + (x - snapshot.v.x), y: snapshot.a.y + (y - snapshot.v.y) };
+        tool.b = { x: snapshot.b.x + (x - snapshot.v.x), y: snapshot.b.y + (y - snapshot.v.y) };
+      } else {
+        tool[key] = { x, y };
+      }
 
       this.renderMeasureTool();
     });
 
-    const endM = () => { this.draggingMeasureHandle = null; };
+    const endM = () => { this.draggingMeasure = null; };
     svg.addEventListener('pointerup', endM);
     svg.addEventListener('pointercancel', endM);
-  }
-
-  getActiveMeasureHandles() {
-    if (this.measureMode === 'ruler') {
-      return [['rulerA', this.rulerA], ['rulerB', this.rulerB]];
-    }
-    if (this.measureMode === 'proportion') {
-      const list = [['propA1', this.propA1], ['propA2', this.propA2]];
-      if (this.proportionCompareMode) {
-        list.push(['propB1', this.propB1], ['propB2', this.propB2]);
-      }
-      return list;
-    }
-    return [['protV', this.protVertex], ['protA', this.protArmA], ['protB', this.protArmB]];
   }
 
   renderMeasureTool() {
     const svg = this.measureSvg;
     const readout = document.getElementById('measure-readout');
     const extra = document.getElementById('measure-extra-controls');
+    const keepBtn = document.getElementById('m-keep-vis');
+    if (keepBtn) keepBtn.classList.toggle('active-toggle', this.keepMeasureOverlay);
+
     const ns = 'http://www.w3.org/2000/svg';
     svg.innerHTML = '';
-    extra.innerHTML = '';
+    if (extra) extra.innerHTML = '';
 
-    const addLine = (x1, y1, x2, y2, stroke, width, dash = '') => {
+    const addLine = (x1, y1, x2, y2, stroke, width, dash = '', opacity = '1') => {
       const el = document.createElementNS(ns, 'line');
       el.setAttribute('x1', x1); el.setAttribute('y1', y1);
       el.setAttribute('x2', x2); el.setAttribute('y2', y2);
       el.setAttribute('stroke', stroke);
       el.setAttribute('stroke-width', width);
       if (dash) el.setAttribute('stroke-dasharray', dash);
+      if (opacity !== '1') el.setAttribute('opacity', opacity);
       svg.appendChild(el);
     };
 
-    const addHandle = (pt, label, fill) => {
+    const addBadge = (x, y, text, borderColor) => {
       const g = document.createElementNS(ns, 'g');
-      const c = document.createElementNS(ns, 'circle');
-      c.setAttribute('cx', pt.x); c.setAttribute('cy', pt.y); c.setAttribute('r', '13');
-      c.setAttribute('fill', fill);
-      c.setAttribute('stroke', '#ffffff');
-      c.setAttribute('stroke-width', '1.5');
+      const w = Math.max(44, text.length * 6.5 + 12);
+      const rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('x', x - w * 0.5);
+      rect.setAttribute('y', y - 10);
+      rect.setAttribute('width', w);
+      rect.setAttribute('height', 18);
+      rect.setAttribute('rx', '9');
+      rect.setAttribute('fill', 'rgba(9,10,13,0.88)');
+      rect.setAttribute('stroke', borderColor);
+      rect.setAttribute('stroke-width', '1.2');
       const t = document.createElementNS(ns, 'text');
-      t.setAttribute('x', pt.x); t.setAttribute('y', pt.y + 4);
+      t.setAttribute('x', x);
+      t.setAttribute('y', y + 3);
       t.setAttribute('text-anchor', 'middle');
       t.setAttribute('font-size', '10');
+      t.setAttribute('font-weight', '700');
+      t.setAttribute('fill', '#ffffff');
+      t.textContent = text;
+      g.appendChild(rect); g.appendChild(t);
+      svg.appendChild(g);
+    };
+
+    const addHandle = (pt, label, fill, isSelected) => {
+      const g = document.createElementNS(ns, 'g');
+      const c = document.createElementNS(ns, 'circle');
+      c.setAttribute('cx', pt.x); c.setAttribute('cy', pt.y);
+      c.setAttribute('r', isSelected ? '13' : '10');
+      c.setAttribute('fill', fill);
+      c.setAttribute('stroke', isSelected ? '#ffffff' : 'rgba(255,255,255,0.6)');
+      c.setAttribute('stroke-width', isSelected ? '2' : '1.2');
+      const t = document.createElementNS(ns, 'text');
+      t.setAttribute('x', pt.x); t.setAttribute('y', pt.y + 3.5);
+      t.setAttribute('text-anchor', 'middle');
+      t.setAttribute('font-size', isSelected ? '10' : '9');
       t.setAttribute('font-weight', '800');
       t.setAttribute('fill', '#090a0d');
       t.textContent = label;
@@ -1085,173 +1246,201 @@ export class InfiniteCanvasController {
       svg.appendChild(g);
     };
 
-    if (this.measureMode === 'ruler') {
-      // 1. Graduated Straight Ruler
-      const a = this.rulerA, b = this.rulerB;
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const len = Math.max(1, Math.hypot(dx, dy));
-      const ux = dx / len, uy = dy / len;
-      const nx = -uy, ny = ux;
-      const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const isMeasureInteractive = this.getToolMode() === 'measure';
 
-      // Infinite subtle guide line
-      addLine(a.x - ux * 1000, a.y - uy * 1000, b.x + ux * 1000, b.y + uy * 1000, 'rgba(56,189,248,0.22)', '1', '4,4');
-      // Main ruler bar
-      addLine(a.x, a.y, b.x, b.y, '#38bdf8', '3');
+    for (const t of this.measureTools) {
+      const isSel = t.id === this.selectedMeasureId;
+      const col = t.color || '#38bdf8';
+      const op = isSel ? '1' : '0.78';
 
-      // Graduations every 10px, major every 50px
-      for (let d = 0; d <= len; d += 10) {
-        const px = a.x + ux * d;
-        const py = a.y + uy * d;
-        const isMajor = d % 50 === 0;
-        const tick = isMajor ? 12 : 6;
-        addLine(px, py, px + nx * tick, py + ny * tick, isMajor ? '#fde047' : 'rgba(255,255,255,0.75)', isMajor ? '1.6' : '1');
+      if (t.type === 'ruler') {
+        const a = t.a, b = t.b;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const ux = dx / len, uy = dy / len;
+        const nx = -uy, ny = ux;
+        const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+
+        // Infinite subtle parallel guide extension
+        addLine(a.x - ux * 1200, a.y - uy * 1200, b.x + ux * 1200, b.y + uy * 1200, col, '1', '4,4', isSel ? '0.32' : '0.2');
+        addLine(a.x, a.y, b.x, b.y, col, isSel ? '3.2' : '2.2', '', op);
+
+        for (let d = 0; d <= len; d += 10) {
+          const px = a.x + ux * d;
+          const py = a.y + uy * d;
+          const isMajor = d % 50 === 0;
+          const tick = isMajor ? 11 : 5;
+          addLine(px, py, px + nx * tick, py + ny * tick, isMajor ? '#fde047' : 'rgba(255,255,255,0.72)', isMajor ? '1.5' : '1', '', op);
+        }
+
+        const mx = (a.x + b.x) * 0.5;
+        const my = (a.y + b.y) * 0.5;
+        addBadge(mx + nx * -18, my + ny * -18, `${Math.round(len)}px · ${deg.toFixed(1)}°`, col);
+
+        if (isMeasureInteractive) {
+          addHandle(a, 'A', col, isSel);
+          addHandle(b, 'B', col, isSel);
+        }
+      } else if (t.type === 'proportion') {
+        const a1 = t.a1, a2 = t.a2;
+        const dx = a2.x - a1.x, dy = a2.y - a1.y;
+        const lenA = Math.max(1, Math.hypot(dx, dy));
+        const nx = -dy / lenA, ny = dx / lenA;
+
+        if (!t.compareMode) {
+          addLine(a1.x, a1.y, a1.x + dx * t.segments, a1.y + dy * t.segments, '#facc15', '1.6', '5,4', op);
+          addLine(a1.x, a1.y, a2.x, a2.y, col, isSel ? '3' : '2.2', '', op);
+
+          for (let i = 0; i <= t.segments; i++) {
+            const px = a1.x + dx * i, py = a1.y + dy * i;
+            const tLen = i <= 1 ? 13 : 8;
+            addLine(px - nx * tLen, py - ny * tLen, px + nx * tLen, py + ny * tLen, i <= 1 ? col : '#facc15', '1.5', '', op);
+            if (i >= 1) {
+              const lbl = document.createElementNS(ns, 'text');
+              lbl.setAttribute('x', px + nx * 17);
+              lbl.setAttribute('y', py + ny * 17 + 3);
+              lbl.setAttribute('text-anchor', 'middle');
+              lbl.setAttribute('font-size', '10');
+              lbl.setAttribute('font-weight', '700');
+              lbl.setAttribute('fill', '#fde047');
+              lbl.textContent = `${i}`;
+              svg.appendChild(lbl);
+            }
+          }
+          if (isMeasureInteractive) {
+            addHandle(a1, '0', col, isSel);
+            addHandle(a2, '1', '#facc15', isSel);
+          }
+        } else {
+          const b1 = t.b1, b2 = t.b2;
+          const lenB = Math.max(1, Math.hypot(b2.x - b1.x, b2.y - b1.y));
+          const ratio = lenB / lenA;
+          addLine(a1.x, a1.y, a2.x, a2.y, col, isSel ? '3' : '2.2', '', op);
+          addLine(b1.x, b1.y, b2.x, b2.y, '#facc15', isSel ? '3' : '2.2', '', op);
+          addBadge((b1.x + b2.x) * 0.5, (b1.y + b2.y) * 0.5 - 16, `1 : ${ratio.toFixed(2)}`, col);
+          if (isMeasureInteractive) {
+            addHandle(a1, 'A1', col, isSel);
+            addHandle(a2, 'A2', col, isSel);
+            addHandle(b1, 'B1', '#facc15', isSel);
+            addHandle(b2, 'B2', '#facc15', isSel);
+          }
+        }
+      } else {
+        // Protractor
+        const v = t.v, a = t.a, b = t.b;
+        const angA = Math.atan2(a.y - v.y, a.x - v.x);
+        const angB = Math.atan2(b.y - v.y, b.x - v.x);
+        let diff = ((angB - angA) * 180) / Math.PI;
+        while (diff < -180) diff += 360;
+        while (diff > 180) diff -= 360;
+        const absAngle = Math.abs(diff);
+
+        const dialR = 54;
+        const dial = document.createElementNS(ns, 'circle');
+        dial.setAttribute('cx', v.x); dial.setAttribute('cy', v.y); dial.setAttribute('r', String(dialR));
+        dial.setAttribute('fill', 'rgba(250,204,21,0.06)');
+        dial.setAttribute('stroke', 'rgba(255,255,255,0.28)');
+        dial.setAttribute('stroke-width', '1');
+        svg.appendChild(dial);
+
+        for (let deg = 0; deg < 360; deg += 15) {
+          const rad = (deg * Math.PI) / 180;
+          const inner = deg % 45 === 0 ? dialR - 8 : dialR - 4;
+          addLine(
+            v.x + Math.cos(rad) * inner,
+            v.y + Math.sin(rad) * inner,
+            v.x + Math.cos(rad) * dialR,
+            v.y + Math.sin(rad) * dialR,
+            deg % 90 === 0 ? '#fde047' : 'rgba(255,255,255,0.4)',
+            deg % 45 === 0 ? '1.3' : '0.8',
+            '',
+            op
+          );
+        }
+
+        const arcR = 38;
+        const sweepFlag = diff >= 0 ? 1 : 0;
+        const sx = v.x + Math.cos(angA) * arcR;
+        const sy = v.y + Math.sin(angA) * arcR;
+        const ex = v.x + Math.cos(angB) * arcR;
+        const ey = v.y + Math.sin(angB) * arcR;
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', `M ${v.x} ${v.y} L ${sx} ${sy} A ${arcR} ${arcR} 0 0 ${sweepFlag} ${ex} ${ey} Z`);
+        path.setAttribute('fill', 'rgba(249, 115, 22, 0.25)');
+        path.setAttribute('stroke', col);
+        path.setAttribute('stroke-width', '1.6');
+        svg.appendChild(path);
+
+        addLine(v.x, v.y, a.x, a.y, col, isSel ? '2.8' : '2', '', op);
+        addLine(v.x, v.y, b.x, b.y, '#fb923c', isSel ? '2.8' : '2', '', op);
+        addBadge(v.x, v.y + 24, `${absAngle.toFixed(1)}°`, col);
+
+        if (isMeasureInteractive) {
+          addHandle(v, 'O', '#fde047', isSel);
+          addHandle(a, 'A', col, isSel);
+          addHandle(b, 'B', '#fb923c', isSel);
+        }
       }
+    }
 
-      // Midpoint marker
-      const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
-      const midDot = document.createElementNS(ns, 'circle');
-      midDot.setAttribute('cx', mx); midDot.setAttribute('cy', my); midDot.setAttribute('r', '5');
-      midDot.setAttribute('fill', '#fde047');
-      svg.appendChild(midDot);
+    if (!readout || !extra) return;
 
-      addHandle(a, 'A', '#38bdf8');
-      addHandle(b, 'B', '#38bdf8');
+    const sel = this.measureTools.find((t) => t.id === this.selectedMeasureId);
+    if (!sel) {
+      readout.textContent = '도구 없음 · 위 + 자 / + 비율 / + 각도기 버튼으로 추가하세요';
+      return;
+    }
 
-      readout.textContent = `길이 ${Math.round(len)}px | 기울기 ${deg.toFixed(1)}°`;
+    const totalTxt = `총 ${this.measureTools.length}개`;
+    if (sel.type === 'ruler') {
+      const dx = sel.b.x - sel.a.x, dy = sel.b.y - sel.a.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      readout.textContent = `자 #${sel.num} · ${Math.round(len)}px · ${deg.toFixed(1)}° (${totalTxt})`;
       extra.innerHTML = `
         <button id="m-snap-h" class="mini-btn">수평 0°</button>
         <button id="m-snap-v" class="mini-btn">수직 90°</button>
       `;
       extra.querySelector('#m-snap-h').onclick = () => {
-        this.rulerB = { x: this.rulerA.x + len, y: this.rulerA.y };
+        sel.b = { x: sel.a.x + len, y: sel.a.y };
         this.renderMeasureTool();
       };
       extra.querySelector('#m-snap-v').onclick = () => {
-        this.rulerB = { x: this.rulerA.x, y: this.rulerA.y + len };
+        sel.b = { x: sel.a.x, y: sel.a.y + len };
         this.renderMeasureTool();
       };
-    } else if (this.measureMode === 'proportion') {
-      // 2. Proportion / Head-Count & A:B Ratio Comparator
-      const a1 = this.propA1, a2 = this.propA2;
-      const dx = a2.x - a1.x, dy = a2.y - a1.y;
-      const lenA = Math.max(1, Math.hypot(dx, dy));
-      const nx = -dy / lenA, ny = dx / lenA;
-
-      if (!this.proportionCompareMode) {
-        addLine(a1.x, a1.y, a1.x + dx * this.propSegments, a1.y + dy * this.propSegments, 'rgba(250,204,21,0.85)', '1.6', '5,4');
-        addLine(a1.x, a1.y, a2.x, a2.y, '#f97316', '2.8');
-
-        for (let i = 0; i <= this.propSegments; i++) {
-          const px = a1.x + dx * i, py = a1.y + dy * i;
-          const tLen = i <= 1 ? 14 : 9;
-          addLine(px - nx * tLen, py - ny * tLen, px + nx * tLen, py + ny * tLen, i <= 1 ? '#f97316' : '#facc15', '1.6');
-          if (i >= 1) {
-            const lbl = document.createElementNS(ns, 'text');
-            lbl.setAttribute('x', px + nx * 18);
-            lbl.setAttribute('y', py + ny * 18 + 3);
-            lbl.setAttribute('text-anchor', 'middle');
-            lbl.setAttribute('font-size', '10');
-            lbl.setAttribute('font-weight', '700');
-            lbl.setAttribute('fill', '#fde047');
-            lbl.textContent = `${i}`;
-            svg.appendChild(lbl);
-          }
-        }
-        addHandle(a1, '0', '#f97316');
-        addHandle(a2, '1', '#facc15');
-
-        readout.textContent = `1기준 ${Math.round(lenA)}px × ${this.propSegments}등신`;
+    } else if (sel.type === 'proportion') {
+      const lenA = Math.max(1, Math.hypot(sel.a2.x - sel.a1.x, sel.a2.y - sel.a1.y));
+      if (!sel.compareMode) {
+        readout.textContent = `비율 #${sel.num} · ${Math.round(lenA)}px × ${sel.segments}등신 (${totalTxt})`;
         extra.innerHTML = `
           <button id="m-seg-dec" class="mini-btn">-</button>
-          <span>${this.propSegments}</span>
+          <span>${sel.segments}</span>
           <button id="m-seg-inc" class="mini-btn">+</button>
-          <button id="m-prop-mode" class="mini-btn">A:B 비교로 전환</button>
+          <button id="m-prop-mode" class="mini-btn">A:B 비교</button>
         `;
-        extra.querySelector('#m-seg-dec').onclick = () => { this.propSegments = Math.max(2, this.propSegments - 1); this.renderMeasureTool(); };
-        extra.querySelector('#m-seg-inc').onclick = () => { this.propSegments = Math.min(12, this.propSegments + 1); this.renderMeasureTool(); };
-        extra.querySelector('#m-prop-mode').onclick = () => { this.proportionCompareMode = true; this.renderMeasureTool(); };
+        extra.querySelector('#m-seg-dec').onclick = () => { sel.segments = Math.max(2, sel.segments - 1); this.renderMeasureTool(); };
+        extra.querySelector('#m-seg-inc').onclick = () => { sel.segments = Math.min(12, sel.segments + 1); this.renderMeasureTool(); };
+        extra.querySelector('#m-prop-mode').onclick = () => { sel.compareMode = true; this.renderMeasureTool(); };
       } else {
-        // A : B Two-segment direct ratio comparison
-        const b1 = this.propB1, b2 = this.propB2;
-        const lenB = Math.max(1, Math.hypot(b2.x - b1.x, b2.y - b1.y));
+        const lenB = Math.max(1, Math.hypot(sel.b2.x - sel.b1.x, sel.b2.y - sel.b1.y));
         const ratio = lenB / lenA;
-
-        addLine(a1.x, a1.y, a2.x, a2.y, '#f97316', '3');
-        addLine(b1.x, b1.y, b2.x, b2.y, '#38bdf8', '3');
-        addHandle(a1, 'A1', '#f97316');
-        addHandle(a2, 'A2', '#f97316');
-        addHandle(b1, 'B1', '#38bdf8');
-        addHandle(b2, 'B2', '#38bdf8');
-
-        readout.textContent = `A : B = 1 : ${ratio.toFixed(2)} (${Math.round(ratio * 100)}%)`;
-        extra.innerHTML = `<button id="m-prop-mode" class="mini-btn">등신 눈금으로 전환</button>`;
-        extra.querySelector('#m-prop-mode').onclick = () => { this.proportionCompareMode = false; this.renderMeasureTool(); };
+        readout.textContent = `비율 #${sel.num} · A:B = 1:${ratio.toFixed(2)} (${totalTxt})`;
+        extra.innerHTML = `<button id="m-prop-mode" class="mini-btn">등신 눈금</button>`;
+        extra.querySelector('#m-prop-mode').onclick = () => { sel.compareMode = false; this.renderMeasureTool(); };
       }
     } else {
-      // 3. 3-Point Protractor (Vertex O + Arm A + Arm B)
-      const v = this.protVertex;
-      const a = this.protArmA;
-      const b = this.protArmB;
-
-      const angA = Math.atan2(a.y - v.y, a.x - v.x);
-      const angB = Math.atan2(b.y - v.y, b.x - v.x);
+      const angA = Math.atan2(sel.a.y - sel.v.y, sel.a.x - sel.v.x);
+      const angB = Math.atan2(sel.b.y - sel.v.y, sel.b.x - sel.v.x);
       let diff = ((angB - angA) * 180) / Math.PI;
       while (diff < -180) diff += 360;
       while (diff > 180) diff -= 360;
-      const absAngle = Math.abs(diff);
-
-      // Protractor dial circle & degree ticks
-      const dialR = 62;
-      const dial = document.createElementNS(ns, 'circle');
-      dial.setAttribute('cx', v.x); dial.setAttribute('cy', v.y); dial.setAttribute('r', String(dialR));
-      dial.setAttribute('fill', 'rgba(250,204,21,0.08)');
-      dial.setAttribute('stroke', 'rgba(255,255,255,0.28)');
-      dial.setAttribute('stroke-width', '1');
-      svg.appendChild(dial);
-
-      for (let deg = 0; deg < 360; deg += 15) {
-        const rad = (deg * Math.PI) / 180;
-        const inner = deg % 45 === 0 ? dialR - 9 : dialR - 4;
-        addLine(
-          v.x + Math.cos(rad) * inner,
-          v.y + Math.sin(rad) * inner,
-          v.x + Math.cos(rad) * dialR,
-          v.y + Math.sin(rad) * dialR,
-          deg % 90 === 0 ? '#fde047' : 'rgba(255,255,255,0.45)',
-          deg % 45 === 0 ? '1.4' : '0.9'
-        );
-      }
-
-      // Highlighted angle sector arc
-      const arcR = 42;
-      const sweepFlag = diff >= 0 ? 1 : 0;
-      const sx = v.x + Math.cos(angA) * arcR;
-      const sy = v.y + Math.sin(angA) * arcR;
-      const ex = v.x + Math.cos(angB) * arcR;
-      const ey = v.y + Math.sin(angB) * arcR;
-      const path = document.createElementNS(ns, 'path');
-      path.setAttribute('d', `M ${v.x} ${v.y} L ${sx} ${sy} A ${arcR} ${arcR} 0 0 ${sweepFlag} ${ex} ${ey} Z`);
-      path.setAttribute('fill', 'rgba(249, 115, 22, 0.28)');
-      path.setAttribute('stroke', '#fb923c');
-      path.setAttribute('stroke-width', '1.8');
-      svg.appendChild(path);
-
-      // Arms
-      addLine(v.x, v.y, a.x, a.y, '#38bdf8', '2.6');
-      addLine(v.x, v.y, b.x, b.y, '#f97316', '2.6');
-
-      addHandle(v, 'O', '#fde047');
-      addHandle(a, 'A', '#38bdf8');
-      addHandle(b, 'B', '#f97316');
-
-      const degA = -((angA * 180) / Math.PI);
-      readout.textContent = `사잇각 ${absAngle.toFixed(1)}° | 기준선 ${degA.toFixed(1)}°`;
+      readout.textContent = `각도기 #${sel.num} · 사잇각 ${Math.abs(diff).toFixed(1)}° (${totalTxt})`;
       extra.innerHTML = `<button id="m-prot-90" class="mini-btn">90° 직각</button>`;
       extra.querySelector('#m-prot-90').onclick = () => {
-        const rA = Math.max(80, Math.hypot(a.x - v.x, a.y - v.y));
-        this.protArmA = { x: v.x + rA, y: v.y };
-        this.protArmB = { x: v.x, y: v.y - rA };
+        const rA = Math.max(80, Math.hypot(sel.a.x - sel.v.x, sel.a.y - sel.v.y));
+        sel.a = { x: sel.v.x + rA, y: sel.v.y };
+        sel.b = { x: sel.v.x, y: sel.v.y - rA };
         this.renderMeasureTool();
       };
     }

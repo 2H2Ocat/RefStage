@@ -492,7 +492,7 @@ html, body {
   -webkit-user-select: text;
 }
 
-/* Measurement Tools Overlay (Ruler / Proportion / Protractor) */
+/* Measurement Tools Overlay (Multi-Instance Ruler / Proportion / Protractor) */
 #measure-overlay {
   position: absolute;
   inset: 0;
@@ -502,14 +502,19 @@ html, body {
   touch-action: none;
 }
 
+#measure-overlay.passthrough {
+  pointer-events: none;
+  opacity: 0.74;
+}
+
 #measure-hud {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 84px);
   left: 8px;
   right: 8px;
-  max-width: 360px;
+  max-width: 420px;
   margin: 0 auto;
-  background: rgba(20, 22, 28, 0.92);
+  background: rgba(20, 22, 28, 0.94);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -522,8 +527,25 @@ html, body {
   z-index: 35;
 }
 
-.measure-tabs {
-  width: 100%;
+.measure-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.measure-add-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mini-btn.accent-mini {
+  background: rgba(59, 130, 246, 0.28);
+  border-color: rgba(59, 130, 246, 0.65);
+  color: #93c5fd;
 }
 
 .measure-info-row {
@@ -1056,15 +1078,40 @@ html, body {
   color: #090a0d;
 }
 
+.bottom-sheet.tall.expanded-3d {
+  height: calc(95vh - env(safe-area-inset-top, 0px));
+  max-height: 95vh;
+}
+
 .viewport-3d {
   width: 100%;
-  height: 245px;
+  height: 250px;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #101319;
+  background: #000000;
   position: relative;
   touch-action: none;
+  transition: height 0.22s ease;
+}
+
+.viewport-3d.expanded {
+  height: 58vh;
+}
+
+.viewport-3d.bg-white {
+  background: #ffffff;
+}
+
+.viewport-3d.bg-checker {
+  background-color: #20242c;
+  background-image:
+    linear-gradient(45deg, #2d3340 25%, transparent 25%),
+    linear-gradient(-45deg, #2d3340 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2d3340 75%),
+    linear-gradient(-45deg, transparent 75%, #2d3340 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
 .viewport-3d-toolbar {
@@ -1078,29 +1125,44 @@ html, body {
   gap: 4px;
   z-index: 5;
   pointer-events: none;
+  flex-wrap: wrap;
+}
+
+.viewport-3d-bottombar {
+  position: absolute;
+  bottom: 7px;
+  left: 7px;
+  right: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  z-index: 5;
+  pointer-events: none;
 }
 
 .vp-tool-group {
   display: inline-flex;
   gap: 3px;
-  background: rgba(12, 14, 18, 0.78);
+  background: rgba(12, 14, 18, 0.82);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   padding: 3px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   pointer-events: auto;
 }
 
 .vp-btn {
   border: none;
   background: transparent;
-  color: #d1d5db;
+  color: #e5e7eb;
   font-size: 10px;
   font-weight: 700;
   padding: 4px 7px;
   border-radius: 5px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .vp-btn.active {
@@ -1109,15 +1171,44 @@ html, body {
 }
 
 .viewport-3d-hint {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
   font-size: 10px;
-  background: rgba(0, 0, 0, 0.65);
+  background: rgba(0, 0, 0, 0.72);
   color: #e5e7eb;
   padding: 3px 8px;
   border-radius: 999px;
   pointer-events: none;
+  max-width: 62%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.web-search-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.web-engine-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 9px 10px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.web-engine-btn span {
+  font-size: 10px;
+  font-weight: 500;
+  color: #9ca3af;
 }
 
 .primary-btn {
