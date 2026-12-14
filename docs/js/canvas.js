@@ -282,6 +282,12 @@ export class InfiniteCanvasController {
       } else if (handle) {
         handle.remove();
       }
+
+      // Draggable Vanishing Point Handles (VP1 / VP2) when perspective grid is active on selected card
+      cardEl.querySelectorAll('.vp-handle').forEach((el) => el.remove());
+      if (isSelected && item.gridMode === 'perspective' && !multi) {
+        this.attachVanishingPointHandles(cardEl, item);
+      }
     }
   }
 
@@ -331,8 +337,8 @@ export class InfiniteCanvasController {
         }
       });
 
-      if (item.gridMode && item.gridMode !== 'none') {
-        card.appendChild(this.createGridOverlaySvg(item.gridMode, item.gridDivisions || 4));
+      if (item.gridMode && item.gridMode !== 'none' && item.gridMode !== 'thirds') {
+        card.appendChild(this.createGridOverlaySvg(item));
       }
 
       if (item.isLocked || item.linked3DScene) {
@@ -370,41 +376,146 @@ export class InfiniteCanvasController {
     }
   }
 
-  createGridOverlaySvg(mode, divisions) {
+  createGridOverlaySvg(item) {
+    const mode = item.gridMode;
+    const divisions = item.gridDivisions || 4;
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('class', 'card-grid-overlay');
     svg.setAttribute('viewBox', '0 0 100 100');
     svg.setAttribute('preserveAspectRatio', 'none');
 
-    const addLine = (x1, y1, x2, y2) => {
+    const addLine = (parent, x1, y1, x2, y2, stroke = 'rgba(34,211,238,0.75)', width = '0.6', dash = '') => {
       const l = document.createElementNS(ns, 'line');
       l.setAttribute('x1', x1); l.setAttribute('y1', y1);
       l.setAttribute('x2', x2); l.setAttribute('y2', y2);
-      l.setAttribute('stroke', 'rgba(34,211,238,0.75)');
-      l.setAttribute('stroke-width', '0.6');
-      svg.appendChild(l);
+      l.setAttribute('stroke', stroke);
+      l.setAttribute('stroke-width', width);
+      if (dash) l.setAttribute('stroke-dasharray', dash);
+      parent.appendChild(l);
     };
 
     if (mode === 'square') {
       const n = Math.max(2, divisions);
       for (let i = 1; i < n; i++) {
         const p = (100 * i) / n;
-        addLine(p, 0, p, 100);
-        addLine(0, p, 100, p);
+        addLine(svg, p, 0, p, 100);
+        addLine(svg, 0, p, 100, p);
       }
-    } else if (mode === 'thirds') {
-      addLine(33.33, 0, 33.33, 100);
-      addLine(66.66, 0, 66.66, 100);
-      addLine(0, 33.33, 100, 33.33);
-      addLine(0, 66.66, 100, 66.66);
     } else if (mode === 'perspective') {
-      addLine(0, 0, 100, 100);
-      addLine(100, 0, 0, 100);
-      addLine(50, 0, 50, 100);
-      addLine(0, 50, 100, 50);
+      const clipId = `vpclip_${item.id.replace(/[^a-zA-Z0-9]/g, '')}`;
+      const defs = document.createElementNS(ns, 'defs');
+      const cp = document.createElementNS(ns, 'clipPath');
+      cp.setAttribute('id', clipId);
+      const rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('x', '0'); rect.setAttribute('y', '0');
+      rect.setAttribute('width', '100'); rect.setAttribute('height', '100');
+      cp.appendChild(rect);
+      defs.appendChild(cp);
+      svg.appendChild(defs);
+
+      const g = document.createElementNS(ns, 'g');
+      g.setAttribute('clip-path', `url(#${clipId})`);
+      svg.appendChild(g);
+
+      const vp1 = item.vp1 || { x: 0.5, y: 0.5 };
+      const vp2 = item.vp2 || { x: 1.25, y: 0.5 };
+      const rays = Math.max(8, Math.min(36, item.vpRayCount || 16));
+      const x1 = vp1.x * 100;
+      const y1 = vp1.y * 100;
+
+      // Horizon Line (Eye Level)
+      if (item.useVP2) {
+        const x2 = vp2.x * 100;
+        const y2 = vp2.y * 100;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.max(0.01, Math.hypot(dx, dy));
+        const ux = dx / len;
+        const uy = dy / len;
+        addLine(g, x1 - ux * 400, y1 - uy * 400, x1 + ux * 400, y1 + uy * 400, 'rgba(250,204,21,0.9)', '0.85', '2.5,2');
+      } else {
+        addLine(g, -200, y1, 300, y1, 'rgba(250,204,21,0.9)', '0.85', '2.5,2');
+      }
+
+      // VP1 radial perspective rays
+      for (let i = 0; i < rays; i++) {
+        const ang = (i / rays) * Math.PI * 2;
+        addLine(g, x1, y1, x1 + Math.cos(ang) * 400, y1 + Math.sin(ang) * 400, 'rgba(251,146,60,0.72)', '0.55');
+      }
+
+      // Optional VP2 radial perspective rays (2-point perspective)
+      if (item.useVP2) {
+        const x2 = vp2.x * 100;
+        const y2 = vp2.y * 100;
+        for (let i = 0; i < rays; i++) {
+          const ang = (i / rays) * Math.PI * 2;
+          addLine(g, x2, y2, x2 + Math.cos(ang) * 400, y2 + Math.sin(ang) * 400, 'rgba(56,189,248,0.68)', '0.55');
+        }
+      }
     }
     return svg;
+  }
+
+  attachVanishingPointHandles(cardEl, item) {
+    if (!item.vp1) item.vp1 = { x: 0.5, y: 0.5 };
+    if (!item.vp2) item.vp2 = { x: 1.25, y: 0.5 };
+
+    const makeHandle = (key, label, color) => {
+      const h = document.createElement('div');
+      h.className = 'vp-handle';
+      h.textContent = label;
+      h.style.background = color;
+      h.style.left = (item[key].x * 100) + '%';
+      h.style.top = (item[key].y * 100) + '%';
+
+      h.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        const pointerId = e.pointerId;
+        const board = this.getBoard();
+        const scale = board?.viewport?.scale || 1;
+        const flipSign = board?.isGlobalFlipH ? -1 : 1;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origX = item[key].x;
+        const origY = item[key].y;
+
+        const onMove = (ev) => {
+          if (ev.pointerId !== pointerId || this.isPinchZooming) return;
+          const dx = (((ev.clientX - startX) / scale) * flipSign) / Math.max(20, item.width);
+          const dy = ((ev.clientY - startY) / scale) / Math.max(20, item.height);
+          item[key].x = Math.max(-0.8, Math.min(1.8, origX + dx));
+          item[key].y = Math.max(-0.8, Math.min(1.8, origY + dy));
+          h.style.left = (item[key].x * 100) + '%';
+          h.style.top = (item[key].y * 100) + '%';
+
+          // Live update SVG perspective rays
+          const oldSvg = cardEl.querySelector('.card-grid-overlay');
+          const newSvg = this.createGridOverlaySvg(item);
+          if (oldSvg) oldSvg.replaceWith(newSvg);
+          else cardEl.appendChild(newSvg);
+        };
+
+        const onUp = (ev) => {
+          if (ev.pointerId !== pointerId) return;
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          this.onBoardMutated(false);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+
+      cardEl.appendChild(h);
+    };
+
+    makeHandle('vp1', 'VP1', '#fb923c');
+    if (item.useVP2) {
+      makeHandle('vp2', 'VP2', '#38bdf8');
+    }
   }
 
   bindCardPointerEvents(cardEl, item) {
@@ -413,7 +524,7 @@ export class InfiniteCanvasController {
     cardEl.addEventListener('pointerdown', (e) => {
       if (this.getToolMode() !== 'arrange') return;
       if (this.isPinchZooming || this.activePointers.size >= 2) return;
-      if (e.target.classList.contains('resize-handle') || e.target.classList.contains('card-badge')) return;
+      if (e.target.classList.contains('resize-handle') || e.target.classList.contains('card-badge') || e.target.classList.contains('vp-handle')) return;
       e.stopPropagation();
 
       const now = Date.now();

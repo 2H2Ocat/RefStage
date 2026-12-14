@@ -59,8 +59,9 @@ const state = {
   selectedBlockId: null,
   perspectiveSection: 'blocks',
   gizmoMode: 'translate', // 'translate' | 'scale' | 'rotate' | 'none'
-  poseState: createDefaultPoseState('fullBody'),
-  selectedJointId: 'lShoulder',
+  poseState: createDefaultPoseState('hand'),
+  selectedJointId: 'index1',
+  customPoseBones: null,
   poseLightMode: false,
   paletteSection: 'palettes', // 'palettes' | 'proportion' | 'harmony'
   extractCount: 8,
@@ -68,6 +69,9 @@ const state = {
   proportionClusterCount: 6,
   showSheetImagePicker: false,
   onlineQuery: '',
+  onlineSourceFilter: 'all', // 'all' | 'photo' | 'museum' | 'wiki'
+  onlinePage: 1,
+  onlineHasMore: false,
   onlineResults: [],
   onlineLoading: false
 };
@@ -87,6 +91,49 @@ function showToast(msg) {
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+}
+
+function dataURLToPngBlob(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth || 1;
+      c.height = img.naturalHeight || 1;
+      c.getContext('2d').drawImage(img, 0, 0);
+      c.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('PNG 변환 실패'));
+      }, 'image/png');
+    };
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
+}
+
+async function copyImageBlobPromiseToClipboard(blobPromise) {
+  if (!navigator.clipboard || typeof window.ClipboardItem === 'undefined') {
+    return false;
+  }
+  try {
+    // Passing Promise<Blob> directly keeps iPadOS Safari user-gesture activation alive
+    const item = new ClipboardItem({ 'image/png': blobPromise });
+    await navigator.clipboard.write([item]);
+    return true;
+  } catch {
+    try {
+      const blob = await blobPromise;
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function copyImageDataURLToClipboard(dataUrl) {
+  return copyImageBlobPromiseToClipboard(dataURLToPngBlob(dataUrl));
 }
 
 function scheduleBoardSave(rerender = false) {
@@ -778,6 +825,19 @@ document.getElementById('ctx-gray').onclick = () => {
   scheduleBoardSave(true);
 };
 
+document.getElementById('ctx-copy').onclick = () => {
+  const board = getActiveBoard();
+  const item = getPrimarySelectedItem();
+  if (!board || !item) return;
+  const blobPromise = canvasCtrl
+    .getProcessedImageDataURL(item, board.isGlobalGrayscale)
+    .then((res) => dataURLToPngBlob(res.dataUrl));
+  copyImageBlobPromiseToClipboard(blobPromise).then((ok) => {
+    if (ok) showToast('이미지 복사됨 · Procreate에서 세 손가락 쓸어내려 붙여넣기');
+    else showToast('클립보드 제한 · 우측 썸네일을 꾹 눌러 Procreate로 드래그하세요');
+  });
+};
+
 document.getElementById('ctx-palette').onclick = async () => {
   const item = getPrimarySelectedItem();
   if (!item) return;
@@ -893,6 +953,11 @@ function openInspectorSheet(item) {
   const render = () => {
     const crop = item.crop || { x: 0, y: 0, w: 1, h: 1 };
     item.crop = crop;
+    if (item.gridMode === 'thirds') item.gridMode = 'none';
+    if (!item.vp1) item.vp1 = { x: 0.5, y: 0.5 };
+    if (!item.vp2) item.vp2 = { x: 1.25, y: 0.5 };
+    if (!item.vpRayCount) item.vpRayCount = 16;
+
     body.innerHTML = `
       <div class="panel-stack">
         <div class="panel-card">
@@ -909,9 +974,9 @@ function openInspectorSheet(item) {
         </div>
 
         <div class="panel-card">
-          <div class="panel-title">그리드 오버레이</div>
+          <div class="panel-title">그리드 · 투시선</div>
           <div class="seg-bar">
-            ${[['none', '없음'], ['square', '모사선'], ['thirds', '삼분법'], ['perspective', '투시선']].map(([m, label]) =>
+            ${[['none', '없음'], ['square', '모사선'], ['perspective', '투시선']].map(([m, label]) =>
               `<button class="seg-btn ${item.gridMode === m ? 'active' : ''}" data-grid="${m}">${label}</button>`
             ).join('')}
           </div>
@@ -922,17 +987,42 @@ function openInspectorSheet(item) {
               <span class="slider-val">${item.gridDivisions || 4}x${item.gridDivisions || 4}</span>
             </div>
           ` : ''}
+          ${item.gridMode === 'perspective' ? `
+            <div class="panel-sub">캔버스 위 주황(VP1)·하늘(VP2) 소실점을 직접 드래그하거나 아래 슬라이더로 조절하세요</div>
+            <div class="panel-row">
+              <button id="insp-vp2-tog" class="secondary-btn">${item.useVP2 ? '2점 투시(VP2): 켜짐' : '2점 투시(VP2): 꺼짐'}</button>
+              <button id="insp-vp-reset" class="mini-btn">소실점 초기화</button>
+            </div>
+            ${sliderHtml('insp-vp-rays', '투시선 수', 8, 32, 2, item.vpRayCount, '줄')}
+            ${sliderHtml('insp-vp1-x', 'VP1 가로 X', -80, 180, 1, Math.round(item.vp1.x * 100), '%')}
+            ${sliderHtml('insp-vp1-y', 'VP1 세로 Y', -80, 180, 1, Math.round(item.vp1.y * 100), '%')}
+            ${item.useVP2 ? `
+              ${sliderHtml('insp-vp2-x', 'VP2 가로 X', -80, 180, 1, Math.round(item.vp2.x * 100), '%')}
+              ${sliderHtml('insp-vp2-y', 'VP2 세로 Y', -80, 180, 1, Math.round(item.vp2.y * 100), '%')}
+            ` : ''}
+          ` : ''}
         </div>
 
         <div class="panel-card">
           <div class="panel-row">
-            <span class="panel-title">비파괴 크롭 (부분 확대)</span>
-            <button id="insp-crop-reset" class="mini-btn">원본 복원</button>
+            <span class="panel-title">자르기</span>
+            <div class="ctx-actions">
+              <span id="crop-size-readout" class="panel-sub mono-text">${Math.round(crop.w * 100)}% × ${Math.round(crop.h * 100)}%</span>
+              <button id="insp-crop-reset" class="mini-btn">원본 복원</button>
+            </div>
           </div>
-          <div class="slider-row"><span>좌측</span><input id="crop-x" type="range" min="0" max="80" value="${Math.round(crop.x * 100)}" /><span class="slider-val">${Math.round(crop.x * 100)}%</span></div>
-          <div class="slider-row"><span>상단</span><input id="crop-y" type="range" min="0" max="80" value="${Math.round(crop.y * 100)}" /><span class="slider-val">${Math.round(crop.y * 100)}%</span></div>
-          <div class="slider-row"><span>너비</span><input id="crop-w" type="range" min="15" max="${Math.round((1 - crop.x) * 100)}" value="${Math.round(crop.w * 100)}" /><span class="slider-val">${Math.round(crop.w * 100)}%</span></div>
-          <div class="slider-row"><span>높이</span><input id="crop-h" type="range" min="15" max="${Math.round((1 - crop.y) * 100)}" value="${Math.round(crop.h * 100)}" /><span class="slider-val">${Math.round(crop.h * 100)}%</span></div>
+          <div class="panel-sub">파란 테두리 모서리나 안쪽을 드래그해 원하는 영역만 자르세요</div>
+          <div class="crop-stage">
+            <div id="crop-img-wrap" class="crop-img-wrap">
+              <img src="${item.src}" alt="자르기 미리보기" />
+              <div id="crop-box" class="crop-box" style="left:${crop.x * 100}%;top:${crop.y * 100}%;width:${crop.w * 100}%;height:${crop.h * 100}%;">
+                <div class="crop-corner tl" data-corner="tl"></div>
+                <div class="crop-corner tr" data-corner="tr"></div>
+                <div class="crop-corner bl" data-corner="bl"></div>
+                <div class="crop-corner br" data-corner="br"></div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="panel-card">
@@ -958,19 +1048,114 @@ function openInspectorSheet(item) {
     const divSlider = body.querySelector('#insp-div');
     if (divSlider) divSlider.oninput = (e) => { item.gridDivisions = Number(e.target.value); scheduleBoardSave(true); render(); };
 
-    body.querySelector('#crop-x').oninput = (e) => {
-      crop.x = Number(e.target.value) / 100;
-      if (crop.x + crop.w > 1) crop.w = Math.max(0.15, 1 - crop.x);
-      scheduleBoardSave(true); render();
+    // Vanishing point controls
+    if (item.gridMode === 'perspective') {
+      const updateVP = () => {
+        canvasCtrl.renderAll();
+        scheduleBoardSave(false);
+      };
+      body.querySelector('#insp-vp2-tog').onclick = () => {
+        item.useVP2 = !item.useVP2;
+        scheduleBoardSave(true);
+        render();
+      };
+      body.querySelector('#insp-vp-reset').onclick = () => {
+        item.vp1 = { x: 0.5, y: 0.5 };
+        item.vp2 = { x: 1.25, y: 0.5 };
+        item.vpRayCount = 16;
+        scheduleBoardSave(true);
+        render();
+      };
+      bindSlider(body, 'insp-vp-rays', (v) => { item.vpRayCount = v; updateVP(); }, '줄');
+      bindSlider(body, 'insp-vp1-x', (v) => { item.vp1.x = v / 100; updateVP(); }, '%');
+      bindSlider(body, 'insp-vp1-y', (v) => { item.vp1.y = v / 100; updateVP(); }, '%');
+      if (item.useVP2) {
+        bindSlider(body, 'insp-vp2-x', (v) => { item.vp2.x = v / 100; updateVP(); }, '%');
+        bindSlider(body, 'insp-vp2-y', (v) => { item.vp2.y = v / 100; updateVP(); }, '%');
+      }
+    }
+
+    // Visual Interactive Crop Box (Drag box to move, drag 4 corners to resize)
+    const cropWrap = body.querySelector('#crop-img-wrap');
+    const cropBox = body.querySelector('#crop-box');
+    const cropReadout = body.querySelector('#crop-size-readout');
+
+    const applyCropBoxStyle = () => {
+      cropBox.style.left = (crop.x * 100) + '%';
+      cropBox.style.top = (crop.y * 100) + '%';
+      cropBox.style.width = (crop.w * 100) + '%';
+      cropBox.style.height = (crop.h * 100) + '%';
+      if (cropReadout) cropReadout.textContent = `${Math.round(crop.w * 100)}% × ${Math.round(crop.h * 100)}%`;
     };
-    body.querySelector('#crop-y').oninput = (e) => {
-      crop.y = Number(e.target.value) / 100;
-      if (crop.y + crop.h > 1) crop.h = Math.max(0.15, 1 - crop.y);
-      scheduleBoardSave(true); render();
+
+    const startCropDrag = (e, mode) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = cropWrap.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const orig = { x: crop.x, y: crop.y, w: crop.w, h: crop.h };
+      const minSize = 0.1;
+
+      const onMove = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        const dx = (ev.clientX - startX) / rect.width;
+        const dy = (ev.clientY - startY) / rect.height;
+
+        if (mode === 'move') {
+          crop.x = Math.max(0, Math.min(1 - orig.w, orig.x + dx));
+          crop.y = Math.max(0, Math.min(1 - orig.h, orig.y + dy));
+        } else {
+          let left = orig.x;
+          let top = orig.y;
+          let right = orig.x + orig.w;
+          let bottom = orig.y + orig.h;
+
+          if (mode === 'tl' || mode === 'bl') {
+            left = Math.max(0, Math.min(right - minSize, orig.x + dx));
+          }
+          if (mode === 'tr' || mode === 'br') {
+            right = Math.min(1, Math.max(left + minSize, orig.x + orig.w + dx));
+          }
+          if (mode === 'tl' || mode === 'tr') {
+            top = Math.max(0, Math.min(bottom - minSize, orig.y + dy));
+          }
+          if (mode === 'bl' || mode === 'br') {
+            bottom = Math.min(1, Math.max(top + minSize, orig.y + orig.h + dy));
+          }
+          crop.x = left;
+          crop.y = top;
+          crop.w = right - left;
+          crop.h = bottom - top;
+        }
+        applyCropBoxStyle();
+      };
+
+      const onUp = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        scheduleBoardSave(true);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     };
-    body.querySelector('#crop-w').oninput = (e) => { crop.w = Number(e.target.value) / 100; scheduleBoardSave(true); render(); };
-    body.querySelector('#crop-h').oninput = (e) => { crop.h = Number(e.target.value) / 100; scheduleBoardSave(true); render(); };
-    body.querySelector('#insp-crop-reset').onclick = () => { item.crop = { x: 0, y: 0, w: 1, h: 1 }; scheduleBoardSave(true); render(); };
+
+    cropBox.addEventListener('pointerdown', (e) => {
+      const corner = e.target.dataset?.corner;
+      startCropDrag(e, corner || 'move');
+    });
+
+    body.querySelector('#insp-crop-reset').onclick = () => {
+      item.crop = { x: 0, y: 0, w: 1, h: 1 };
+      scheduleBoardSave(true);
+      render();
+    };
 
     body.querySelector('#insp-rot').oninput = (e) => { item.rotation = Number(e.target.value); scheduleBoardSave(true); body.querySelector('#insp-rot').nextElementSibling.textContent = `${item.rotation}°`; };
     body.querySelector('#insp-rot-reset').onclick = () => { item.rotation = 0; scheduleBoardSave(true); render(); };
@@ -1045,7 +1230,10 @@ function renderPerspectiveSheet() {
           <button id="p3d-preset-castle" class="secondary-btn">판타지 성채</button>
           <button id="p3d-preset-empty" class="secondary-btn">빈 스테이지</button>
         </div>
-        <button id="p3d-send-canvas" class="primary-btn">${state.editing3DItemId ? '3D 카드 업데이트' : '캔버스에 올리기'}</button>
+        <div class="ctx-actions">
+          <button id="p3d-copy-img" class="secondary-btn">이미지 복사</button>
+          <button id="p3d-send-canvas" class="primary-btn">${state.editing3DItemId ? '3D 카드 업데이트' : '캔버스에 올리기'}</button>
+        </div>
       </div>
 
       <div id="p3d-viewport" class="viewport-3d">
@@ -1062,6 +1250,8 @@ function renderPerspectiveSheet() {
         </div>
         <span class="viewport-3d-hint">도형 클릭 후 화살표로 직접 위치·크기·모양 조절</span>
       </div>
+
+      <div id="p3d-snap-bar" class="snap-drag-bar hidden"></div>
 
       <div class="seg-bar">
         <button class="seg-btn ${state.perspectiveSection === 'blocks' ? 'active' : ''}" data-psec="blocks">도형·색상</button>
@@ -1115,6 +1305,22 @@ function renderPerspectiveSheet() {
     state.perspectiveState = createEmptyPerspectivePreset();
     state.selectedBlockId = state.perspectiveState.blocks[0]?.id || null;
     renderPerspectiveSheet();
+  };
+
+  body.querySelector('#p3d-copy-img').onclick = () => {
+    const snap = activeViewport3D.snapshot();
+    const bar = body.querySelector('#p3d-snap-bar');
+    bar.innerHTML = `
+      <img src="${snap.dataUrl}" draggable="true" alt="3D 투시 복사 이미지" />
+      <div class="panel-sub" style="flex:1;">복사됨 · Procreate에서 붙여넣기하거나 왼쪽 이미지를 꾹 눌러 드래그하세요</div>
+      <button id="p3d-snap-close" class="mini-btn">닫기</button>
+    `;
+    bar.classList.remove('hidden');
+    bar.querySelector('#p3d-snap-close').onclick = () => bar.classList.add('hidden');
+    copyImageDataURLToClipboard(snap.dataUrl).then((ok) => {
+      if (ok) showToast('3D 투시 이미지 복사됨 · Procreate에 바로 붙여넣기하세요');
+      else showToast('아래 썸네일을 꾹 눌러 Procreate로 드래그하세요');
+    });
   };
 
   body.querySelector('#p3d-send-canvas').onclick = () => {
@@ -1334,12 +1540,15 @@ function renderPerspectiveSheet() {
   renderPerspectiveControls();
 }
 
-// 2. Articulated 3D Pose Studio Sheet (Head, Full Body, Hand + Visible Light Gizmo + True Aspect Ratio)
+// 2. Articulated Real 3D Pose Studio Sheet (WebXR Hand L/R, LeePerrySmith Head, Mixamo Xbot Body + Custom .glb + Image Copy)
 function renderPoseSheet() {
   const body = document.getElementById('aux-content');
   const ps = state.poseState;
   if (typeof ps.showLightGizmo !== 'boolean') ps.showLightGizmo = true;
-  const descs = getJointDescriptors(ps.modelKind);
+  if (typeof ps.showJointDots !== 'boolean') ps.showJointDots = false;
+  if (typeof ps.showWireframe !== 'boolean') ps.showWireframe = false;
+
+  const descs = getJointDescriptors(ps.modelKind, state.customPoseBones);
   if (!descs.some((d) => d.id === state.selectedJointId)) {
     state.selectedJointId = descs[0].id;
   }
@@ -1348,21 +1557,31 @@ function renderPoseSheet() {
     <div class="panel-stack">
       <div class="panel-row">
         <div class="seg-bar" style="flex:1;">
+          <button class="seg-btn ${ps.modelKind === 'hand' ? 'active' : ''}" data-mk="hand">오른손</button>
+          <button class="seg-btn ${ps.modelKind === 'handLeft' ? 'active' : ''}" data-mk="handLeft">왼손</button>
           <button class="seg-btn ${ps.modelKind === 'head' ? 'active' : ''}" data-mk="head">두상</button>
           <button class="seg-btn ${ps.modelKind === 'fullBody' ? 'active' : ''}" data-mk="fullBody">몸 전체</button>
-          <button class="seg-btn ${ps.modelKind === 'hand' ? 'active' : ''}" data-mk="hand">손</button>
         </div>
-        <button id="pose-send-canvas" class="primary-btn">${state.editing3DItemId ? '업데이트' : '캔버스에 올리기'}</button>
+        <button id="pose-load-glb" class="secondary-btn" title="내 .glb/.gltf 3D 모델 불러오기">+ .glb</button>
+      </div>
+      <div class="panel-row">
+        <button id="pose-copy-img" class="secondary-btn" style="flex:1;">이미지 복사</button>
+        <button id="pose-send-canvas" class="primary-btn" style="flex:1;">${state.editing3DItemId ? '3D 카드 업데이트' : '캔버스에 올리기'}</button>
       </div>
       <div id="pose-viewport" class="viewport-3d">
         <div class="viewport-3d-toolbar">
-          <div></div>
+          <div class="vp-tool-group">
+            <button id="pose-dots-tog" class="vp-btn ${ps.showJointDots ? 'active' : ''}">관절점</button>
+            <button id="pose-wire-tog" class="vp-btn ${ps.showWireframe ? 'active' : ''}">와이어</button>
+          </div>
           <div class="vp-tool-group">
             <button id="pose-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원표시</button>
           </div>
         </div>
-        <span class="viewport-3d-hint">관절 부위 탭: 선택 · 드래그: 카메라 회전</span>
+        <div id="pose-load-status" class="viewport-3d-status hidden"></div>
+        <span class="viewport-3d-hint">드래그: 회전 · 핀치: 확대 · 관절점 ON 시 부위 직접 선택</span>
       </div>
+      <div id="pose-snap-bar" class="snap-drag-bar hidden"></div>
       <div class="panel-row">
         <div class="seg-bar" style="flex:1;">
           <button class="seg-btn ${!state.poseLightMode ? 'active' : ''}" id="pose-tab-joint">관절 조작</button>
@@ -1374,13 +1593,43 @@ function renderPoseSheet() {
     </div>
   `;
 
-  activeViewport3D = new PoseViewport3D(body.querySelector('#pose-viewport'), (jointId) => {
-    state.selectedJointId = jointId;
-    state.poseLightMode = false;
-    activeViewport3D.sync(state.poseState, state.selectedJointId);
-    renderPoseControls();
+  const statusEl = body.querySelector('#pose-load-status');
+  activeViewport3D = new PoseViewport3D(body.querySelector('#pose-viewport'), {
+    onJointTapped: (jointId) => {
+      state.selectedJointId = jointId;
+      state.poseLightMode = false;
+      activeViewport3D.sync(state.poseState, state.selectedJointId);
+      renderPoseControls();
+    },
+    onStatusChange: (msg) => {
+      if (!statusEl) return;
+      if (msg) {
+        statusEl.textContent = msg;
+        statusEl.classList.remove('hidden');
+      } else {
+        statusEl.classList.add('hidden');
+      }
+    },
+    onCustomBonesDiscovered: (bones) => {
+      state.customPoseBones = bones;
+      state.selectedJointId = bones[0]?.id || 'root';
+      renderPoseControls();
+      showToast(`커스텀 3D 모델 로드됨 (관절 ${Math.max(0, bones.length - 1)}개 감지)`);
+    }
   });
   activeViewport3D.sync(ps, state.selectedJointId);
+
+  body.querySelector('#pose-dots-tog').onclick = (e) => {
+    ps.showJointDots = !ps.showJointDots;
+    e.currentTarget.classList.toggle('active', ps.showJointDots);
+    activeViewport3D.sync(ps, state.selectedJointId);
+  };
+
+  body.querySelector('#pose-wire-tog').onclick = (e) => {
+    ps.showWireframe = !ps.showWireframe;
+    e.currentTarget.classList.toggle('active', ps.showWireframe);
+    activeViewport3D.sync(ps, state.selectedJointId);
+  };
 
   body.querySelector('#pose-light-gizmo').onclick = (e) => {
     ps.showLightGizmo = !ps.showLightGizmo;
@@ -1389,11 +1638,29 @@ function renderPoseSheet() {
     if (state.poseLightMode) renderPoseControls();
   };
 
+  body.querySelector('#pose-load-glb').onclick = () => {
+    const inp = document.getElementById('input-custom-glb');
+    inp.value = '';
+    inp.onchange = async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file || !activeViewport3D) return;
+      body.querySelectorAll('[data-mk]').forEach((x) => x.classList.remove('active'));
+      state.customPoseBones = null;
+      await activeViewport3D.loadCustomGLBFile(file, state.poseState, 'root');
+    };
+    inp.click();
+  };
+
   body.querySelectorAll('[data-mk]').forEach((b) => {
     b.onclick = () => {
       const keepGizmo = ps.showLightGizmo;
+      const keepDots = ps.showJointDots;
+      const keepWire = ps.showWireframe;
+      state.customPoseBones = null;
       state.poseState = createDefaultPoseState(b.dataset.mk);
       state.poseState.showLightGizmo = keepGizmo;
+      state.poseState.showJointDots = keepDots;
+      state.poseState.showWireframe = keepWire;
       state.selectedJointId = getJointDescriptors(b.dataset.mk)[0].id;
       renderPoseSheet();
     };
@@ -1408,12 +1675,29 @@ function renderPoseSheet() {
     renderPoseControls();
   };
 
+  body.querySelector('#pose-copy-img').onclick = () => {
+    const snap = activeViewport3D.snapshot();
+    const bar = body.querySelector('#pose-snap-bar');
+    bar.innerHTML = `
+      <img src="${snap.dataUrl}" draggable="true" alt="3D 모델 복사 이미지" />
+      <div class="panel-sub" style="flex:1;">복사됨 · Procreate에서 붙여넣기하거나 왼쪽 이미지를 꾹 눌러 드래그하세요</div>
+      <button id="pose-snap-close" class="mini-btn">닫기</button>
+    `;
+    bar.classList.remove('hidden');
+    bar.querySelector('#pose-snap-close').onclick = () => bar.classList.add('hidden');
+    copyImageDataURLToClipboard(snap.dataUrl).then((ok) => {
+      if (ok) showToast('3D 모델 이미지 복사됨 · Procreate에 바로 붙여넣기하세요');
+      else showToast('아래 썸네일을 꾹 눌러 Procreate로 드래그하세요');
+    });
+  };
+
   body.querySelector('#pose-send-canvas').onclick = () => {
     const snap = activeViewport3D.snapshot();
     const copyState = JSON.parse(JSON.stringify(state.poseState));
     const linked = { type: 'pose', state: copyState };
     const board = getActiveBoard();
-    const labels = { head: '두상', fullBody: '몸 전체', hand: '손' };
+    const labels = { head: '두상', fullBody: '몸 전체', hand: '오른손', handLeft: '왼손', custom: '커스텀 3D' };
+    const lbl = labels[copyState.modelKind] || '3D 모델';
 
     if (state.editing3DItemId && board) {
       const target = board.items.find((i) => i.id === state.editing3DItemId);
@@ -1427,8 +1711,8 @@ function renderPoseSheet() {
         showToast('3D 포즈 카드를 업데이트했습니다.');
       }
     } else {
-      addSingleImageToCanvas(snap.dataUrl, snap.width, snap.height, `3D ${labels[copyState.modelKind]} 포즈`, linked);
-      showToast(`3D ${labels[copyState.modelKind]} 장면을 정비율로 올렸습니다.`);
+      addSingleImageToCanvas(snap.dataUrl, snap.width, snap.height, `3D ${lbl}`, linked);
+      showToast(`3D ${lbl} 장면을 정비율로 올렸습니다.`);
     }
     closeAuxSheet();
   };
@@ -1465,22 +1749,25 @@ function renderPoseSheet() {
       return;
     }
 
-    const list = getJointDescriptors(cur.modelKind);
+    const list = getJointDescriptors(cur.modelKind, state.customPoseBones);
     const active = list.find((d) => d.id === state.selectedJointId) || list[0];
     const ang = cur.joints[active.id] || { x: 0, y: 0, z: 0 };
 
     ctrl.innerHTML = `
       <div class="panel-card">
         <div class="chip-scroll">
-          ${list.map((d) => `<button class="chip-sel ${d.id === active.id ? 'active' : ''}" data-jid="${d.id}">${d.name}</button>`).join('')}
+          ${list.map((d) => `<button class="chip-sel ${d.id === active.id ? 'active' : ''}" data-jid="${d.id}">${escapeHtml(d.name)}</button>`).join('')}
         </div>
         <div class="panel-row">
-          <span class="panel-title">선택 관절: ${active.name}</span>
-          <button id="j-reset" class="mini-btn">관절 초기화</button>
+          <span class="panel-title">선택 관절: ${escapeHtml(active.name)}</span>
+          <div class="ctx-actions">
+            <button id="j-reset" class="mini-btn">이 관절 초기화</button>
+            <button id="j-reset-all" class="mini-btn">전체 초기화</button>
+          </div>
         </div>
-        ${active.x[0] < active.x[1] ? sliderHtml('j-x', '앞뒤 굽힘 X', active.x[0], active.x[1], 1, ang.x, '°') : ''}
-        ${active.y[0] < active.y[1] ? sliderHtml('j-y', '좌우 비틀기 Y', active.y[0], active.y[1], 1, ang.y, '°') : ''}
-        ${active.z[0] < active.z[1] ? sliderHtml('j-z', '기울임·벌림 Z', active.z[0], active.z[1], 1, ang.z, '°') : ''}
+        ${active.x[0] < active.x[1] ? sliderHtml('j-x', '굽힘 X', active.x[0], active.x[1], 1, ang.x, '°') : ''}
+        ${active.y[0] < active.y[1] ? sliderHtml('j-y', '비틀기 Y', active.y[0], active.y[1], 1, ang.y, '°') : ''}
+        ${active.z[0] < active.z[1] ? sliderHtml('j-z', '벌림·기울임 Z', active.z[0], active.z[1], 1, ang.z, '°') : ''}
       </div>
     `;
 
@@ -1495,6 +1782,12 @@ function renderPoseSheet() {
       cur.joints[active.id] = { x: 0, y: 0, z: 0 };
       activeViewport3D.sync(cur, active.id);
       renderPoseControls();
+    };
+    ctrl.querySelector('#j-reset-all').onclick = () => {
+      cur.joints = {};
+      activeViewport3D.sync(cur, active.id);
+      renderPoseControls();
+      showToast('모든 관절을 기본 자세로 되돌렸습니다.');
     };
     const setAxis = (axis, v) => {
       const a = cur.joints[active.id] || { x: 0, y: 0, z: 0 };
@@ -1516,59 +1809,91 @@ function applyNextPosePreset() {
   if (k === 'head') {
     const presets = [
       { label: '정면 초기화', j: {} },
-      { label: '3/4 각도', j: { neck: { x: 8, y: -28, z: -6 }, head: { x: 6, y: -10, z: 5 } } },
-      { label: '위 올려다보기', j: { neck: { x: -22, y: 12, z: 0 }, head: { x: -16, y: 0, z: 0 } } }
+      { label: '3/4 측면 (로우앵글)', j: { head: { x: -12, y: -36, z: -5 } } },
+      { label: '내려다보기 (하이앵글)', j: { head: { x: 22, y: 24, z: 6 } } },
+      { label: '완전 측면 프로필', j: { head: { x: 0, y: 80, z: 0 } } }
     ];
     const p = presets[posePresetCounter % presets.length];
     state.poseState.joints = JSON.parse(JSON.stringify(p.j));
-    showToast(`포즈: ${p.label}`);
-  } else if (k === 'hand') {
+    showToast(`두상 포즈: ${p.label}`);
+  } else if (k === 'hand' || k === 'handLeft') {
+    const s = k === 'handLeft' ? -1 : 1;
     const presets = [
       { label: '손 펼치기', j: {} },
       {
+        label: '자연스럽게 쥔 손',
+        j: {
+          index1: { x: 35, y: 0, z: 0 }, index2: { x: 45, y: 0, z: 0 }, index3: { x: 30, y: 0, z: 0 },
+          middle1: { x: 42, y: 0, z: 0 }, middle2: { x: 52, y: 0, z: 0 }, middle3: { x: 35, y: 0, z: 0 },
+          ring1: { x: 50, y: 0, z: 0 }, ring2: { x: 58, y: 0, z: 0 }, ring3: { x: 40, y: 0, z: 0 },
+          pinky1: { x: 58, y: 0, z: 0 }, pinky2: { x: 64, y: 0, z: 0 }, pinky3: { x: 42, y: 0, z: 0 },
+          thumb1: { x: 25, y: 25 * s, z: -12 * s }, thumb2: { x: 28, y: 0, z: 0 }
+        }
+      },
+      {
         label: '주먹 쥐기',
         j: {
-          index1: { x: 82, y: 0, z: 0 }, index2: { x: 95, y: 0, z: 0 }, index3: { x: 70, y: 0, z: 0 },
-          middle1: { x: 82, y: 0, z: 0 }, middle2: { x: 95, y: 0, z: 0 }, middle3: { x: 70, y: 0, z: 0 },
-          ring1: { x: 82, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 70, y: 0, z: 0 },
-          pinky1: { x: 82, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 70, y: 0, z: 0 },
-          thumb1: { x: 45, y: 40, z: -20 }, thumb2: { x: 55, y: 0, z: 0 }
+          index1: { x: 80, y: 0, z: 0 }, index2: { x: 95, y: 0, z: 0 }, index3: { x: 65, y: 0, z: 0 },
+          middle1: { x: 82, y: 0, z: 0 }, middle2: { x: 95, y: 0, z: 0 }, middle3: { x: 65, y: 0, z: 0 },
+          ring1: { x: 82, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 65, y: 0, z: 0 },
+          pinky1: { x: 82, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 65, y: 0, z: 0 },
+          thumb1: { x: 42, y: 38 * s, z: -20 * s }, thumb2: { x: 55, y: 0, z: 0 }
         }
       },
       {
         label: '검지 가리키기',
         j: {
-          middle1: { x: 82, y: 0, z: 0 }, middle2: { x: 95, y: 0, z: 0 }, middle3: { x: 65, y: 0, z: 0 },
-          ring1: { x: 82, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 65, y: 0, z: 0 },
-          pinky1: { x: 82, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 65, y: 0, z: 0 },
-          thumb1: { x: 35, y: 32, z: -15 }, thumb2: { x: 40, y: 0, z: 0 }
+          middle1: { x: 80, y: 0, z: 0 }, middle2: { x: 95, y: 0, z: 0 }, middle3: { x: 60, y: 0, z: 0 },
+          ring1: { x: 80, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 60, y: 0, z: 0 },
+          pinky1: { x: 80, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 60, y: 0, z: 0 },
+          thumb1: { x: 35, y: 30 * s, z: -15 * s }, thumb2: { x: 40, y: 0, z: 0 }
+        }
+      },
+      {
+        label: '브이 (V) 포즈',
+        j: {
+          index1: { x: 0, y: 0, z: -14 * s },
+          middle1: { x: 0, y: 0, z: 14 * s },
+          ring1: { x: 82, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 60, y: 0, z: 0 },
+          pinky1: { x: 82, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 60, y: 0, z: 0 },
+          thumb1: { x: 38, y: 34 * s, z: -15 * s }, thumb2: { x: 45, y: 0, z: 0 }
         }
       }
     ];
     const p = presets[posePresetCounter % presets.length];
     state.poseState.joints = JSON.parse(JSON.stringify(p.j));
     showToast(`손 포즈: ${p.label}`);
+  } else if (k === 'custom') {
+    state.poseState.joints = {};
+    showToast('커스텀 모델 관절을 초기화했습니다.');
   } else {
     const presets = [
-      { label: '기본 서기', j: { lShoulder: { x: 0, y: 0, z: -12 }, rShoulder: { x: 0, y: 0, z: 12 } } },
+      { label: '기본 T/A 포즈', j: {} },
+      {
+        label: '자연스러운 차렷',
+        j: {
+          lShoulder: { x: 5, y: 0, z: -65 }, rShoulder: { x: 5, y: 0, z: 65 },
+          lElbow: { x: 0, y: 12, z: 0 }, rElbow: { x: 0, y: -12, z: 0 }
+        }
+      },
       {
         label: '역동적 액션',
         j: {
-          spine: { x: 15, y: -18, z: -6 },
-          lShoulder: { x: -85, y: 20, z: -35 }, lElbow: { x: -75, y: 0, z: 0 },
-          rShoulder: { x: 35, y: -15, z: 25 }, rElbow: { x: -55, y: 0, z: 0 },
-          lHip: { x: -45, y: 0, z: -12 }, lKnee: { x: 55, y: 0, z: 0 },
-          rHip: { x: 28, y: 0, z: 10 }, rKnee: { x: 35, y: 0, z: 0 }
+          spine: { x: 12, y: -18, z: -6 },
+          lShoulder: { x: -45, y: 15, z: -40 }, lElbow: { x: 0, y: 75, z: 0 },
+          rShoulder: { x: 25, y: -15, z: 50 }, rElbow: { x: 0, y: -55, z: 0 },
+          lHip: { x: -38, y: 0, z: -10 }, lKnee: { x: 45, y: 0, z: 0 },
+          rHip: { x: 24, y: 0, z: 8 }, rKnee: { x: 28, y: 0, z: 0 }
         }
       },
       {
         label: '앉기 포즈',
         j: {
           spine: { x: 10, y: 0, z: 0 },
-          lHip: { x: -88, y: 0, z: -6 }, lKnee: { x: 90, y: 0, z: 0 },
-          rHip: { x: -88, y: 0, z: 6 }, rKnee: { x: 90, y: 0, z: 0 },
-          lShoulder: { x: -25, y: 0, z: -10 }, lElbow: { x: -60, y: 0, z: 0 },
-          rShoulder: { x: -25, y: 0, z: 10 }, rElbow: { x: -60, y: 0, z: 0 }
+          lHip: { x: -86, y: 0, z: -6 }, lKnee: { x: 88, y: 0, z: 0 },
+          rHip: { x: -86, y: 0, z: 6 }, rKnee: { x: 88, y: 0, z: 0 },
+          lShoulder: { x: 15, y: 0, z: -62 }, lElbow: { x: 0, y: 45, z: 0 },
+          rShoulder: { x: 15, y: 0, z: 62 }, rElbow: { x: 0, y: -45, z: 0 }
         }
       }
     ];
@@ -1901,66 +2226,106 @@ function renderPaletteSheet() {
   }
 }
 
-// 4. Online Reference Recommender Sheet
+// 4. Multi-Source Online Reference Recommender Sheet (Openverse, Art Institute, Cleveland, Wikimedia, The Met)
 function renderOnlineSheet() {
   const body = document.getElementById('aux-content');
   if (!navigator.onLine) {
-    body.innerHTML = '<div class="panel-card"><div class="panel-title">현재 오프라인 상태입니다</div><div class="panel-sub">인터넷에 연결되면 Wikimedia · The Met 공개 레퍼런스를 추천받을 수 있습니다.</div></div>';
+    body.innerHTML = '<div class="panel-card"><div class="panel-title">현재 오프라인 상태입니다</div><div class="panel-sub">인터넷에 연결되면 Openverse · 미술관 · Wikimedia 공개 레퍼런스를 검색할 수 있습니다.</div></div>';
     return;
   }
 
   body.innerHTML = `
     <div class="panel-stack">
       <div class="panel-row">
-        <input id="online-q" class="text-input" value="${escapeHtml(state.onlineQuery)}" placeholder="영어 키워드 (예: misty cliff, gothic castle)" />
+        <input id="online-q" class="text-input" value="${escapeHtml(state.onlineQuery)}" placeholder="한글·영어 검색 (예: 절벽, 손, 성, misty forest)" />
         <button id="online-go" class="primary-btn">검색</button>
+      </div>
+      <div class="seg-bar">
+        ${[['all', '전체'], ['photo', '실사 사진'], ['museum', '미술관 명화'], ['wiki', '위키']].map(([k, lbl]) =>
+          `<button class="seg-btn ${state.onlineSourceFilter === k ? 'active' : ''}" data-src-filter="${k}">${lbl}</button>`
+        ).join('')}
       </div>
       <button id="online-mood" class="secondary-btn">현재 색감(${sketchEngine.color}) 분위기 자료 추천</button>
       <div class="chip-scroll">
         ${FANTASY_PRESETS.map((p) => `<button class="chip-sel" data-preset-q="${escapeHtml(p.query)}">${p.label}</button>`).join('')}
       </div>
       <div id="online-results">
-        ${state.onlineLoading ? '<div class="panel-sub" style="padding:16px;text-align:center;">레퍼런스 찾는 중...</div>' : ''}
-        ${!state.onlineLoading && !state.onlineResults.length ? '<div class="panel-sub" style="padding:16px;text-align:center;">위 테마를 누르거나 키워드를 검색하면 캔버스에 바로 올릴 수 있는 자료를 찾습니다.</div>' : ''}
-        ${!state.onlineLoading && state.onlineResults.length ? `
+        ${state.onlineLoading && !state.onlineResults.length ? '<div class="panel-sub" style="padding:16px;text-align:center;">5개 오픈소스 라이브러리에서 레퍼런스 찾는 중...</div>' : ''}
+        ${!state.onlineLoading && !state.onlineResults.length ? '<div class="panel-sub" style="padding:16px;text-align:center;">위 테마를 누르거나 한글·영어 키워드로 검색하세요. (Openverse 사진 + 시카고·클리블랜드·메트로폴리탄 미술관 + 위키)</div>' : ''}
+        ${state.onlineResults.length ? `
+          <div class="panel-sub" style="margin-bottom:6px;">검색 결과 ${state.onlineResults.length}장 · 탭하면 캔버스에 바로 올라갑니다</div>
           <div class="ref-grid">
             ${state.onlineResults.map((r, i) => `
               <div class="ref-result" data-ref-idx="${i}">
                 <img src="${r.thumbUrl}" loading="lazy" alt="${escapeHtml(r.title)}" />
                 <div class="ref-result-title">${escapeHtml(r.title)}</div>
-                <div class="ref-result-src">${r.source} · 탭하여 캔버스 추가</div>
+                <div class="ref-result-src">${escapeHtml(r.source)} · 탭하여 추가</div>
               </div>
             `).join('')}
           </div>
+          ${state.onlineHasMore ? `
+            <button id="online-more" class="secondary-btn" style="width:100%;margin-top:10px;" ${state.onlineLoading ? 'disabled' : ''}>
+              ${state.onlineLoading ? '불러오는 중...' : '더 불러오기'}
+            </button>
+          ` : ''}
         ` : ''}
       </div>
     </div>
   `;
 
-  const runSearch = async (q) => {
-    const trimmed = q.trim();
+  const runSearch = async (q, append = false) => {
+    const trimmed = (q || '').trim();
     if (!trimmed) return;
     state.onlineQuery = trimmed;
+    if (!append) {
+      state.onlinePage = 1;
+      state.onlineResults = [];
+    } else {
+      state.onlinePage += 1;
+    }
     state.onlineLoading = true;
     renderOnlineSheet();
-    state.onlineResults = await searchOnlineReferences(trimmed);
+
+    const batch = await searchOnlineReferences(trimmed, state.onlineSourceFilter, state.onlinePage);
+    if (append) {
+      const seen = new Set(state.onlineResults.map((x) => x.thumbUrl));
+      const fresh = batch.filter((x) => !seen.has(x.thumbUrl));
+      state.onlineResults = [...state.onlineResults, ...fresh];
+      state.onlineHasMore = fresh.length > 0;
+    } else {
+      state.onlineResults = batch;
+      state.onlineHasMore = batch.length >= 6;
+    }
     state.onlineLoading = false;
     renderOnlineSheet();
   };
 
-  body.querySelector('#online-go').onclick = () => runSearch(body.querySelector('#online-q').value);
-  body.querySelector('#online-q').onkeydown = (e) => { if (e.key === 'Enter') runSearch(e.target.value); };
-  body.querySelector('#online-mood').onclick = () => runSearch(suggestedQueryForColor(sketchEngine.color));
+  body.querySelector('#online-go').onclick = () => runSearch(body.querySelector('#online-q').value, false);
+  body.querySelector('#online-q').onkeydown = (e) => { if (e.key === 'Enter') runSearch(e.target.value, false); };
+  body.querySelector('#online-mood').onclick = () => runSearch(suggestedQueryForColor(sketchEngine.color), false);
   body.querySelectorAll('[data-preset-q]').forEach((b) => {
-    b.onclick = () => runSearch(b.dataset.presetQ);
+    b.onclick = () => runSearch(b.dataset.presetQ, false);
   });
+
+  body.querySelectorAll('[data-src-filter]').forEach((b) => {
+    b.onclick = () => {
+      state.onlineSourceFilter = b.dataset.srcFilter;
+      if (state.onlineQuery.trim()) runSearch(state.onlineQuery, false);
+      else renderOnlineSheet();
+    };
+  });
+
+  const moreBtn = body.querySelector('#online-more');
+  if (moreBtn) {
+    moreBtn.onclick = () => runSearch(state.onlineQuery, true);
+  }
 
   body.querySelectorAll('[data-ref-idx]').forEach((tile) => {
     tile.onclick = async () => {
       const item = state.onlineResults[Number(tile.dataset.refIdx)];
       showToast('캔버스에 추가하는 중...');
       try {
-        const res = await fetchImageAsDataURL(item.thumbUrl);
+        const res = await fetchImageAsDataURL(item.fullUrl || item.thumbUrl, item.thumbUrl);
         addSingleImageToCanvas(res.dataUrl, res.width, res.height, item.title);
         showToast('추천 자료를 캔버스에 추가했습니다.');
       } catch {

@@ -3,7 +3,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { uid } from './storage.js';
+
+const REAL_MODEL_URLS = {
+  hand: 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/generic-hand/right.glb',
+  handLeft: 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/generic-hand/left.glb',
+  head: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r168/examples/models/gltf/LeePerrySmith/LeePerrySmith.glb',
+  fullBody: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r168/examples/models/gltf/Xbot.glb'
+};
 
 export const MAX_BLOCKS = 20;
 
@@ -69,64 +77,64 @@ export function normalizePerspectiveState(raw) {
   return s;
 }
 
-export function createDefaultPoseState(kind = 'fullBody') {
+export function createDefaultPoseState(kind = 'hand') {
   const joints = {};
-  if (kind === 'fullBody') {
-    joints.lShoulder = { x: 0, y: 0, z: -12 };
-    joints.rShoulder = { x: 0, y: 0, z: 12 };
-  }
   return {
-    modelKind: kind,
+    modelKind: kind, // 'head' | 'fullBody' | 'hand' | 'handLeft' | 'custom'
     joints,
     showLightGizmo: true,
-    light: { azimuth: 45, elevation: 40, intensity: 2.2, ambient: 0.6 }
+    showJointDots: false,
+    showWireframe: false,
+    light: { azimuth: 42, elevation: 38, intensity: 2.3, ambient: 0.65 }
   };
 }
 
-export function getJointDescriptors(kind) {
+export function getJointDescriptors(kind, customBones = null) {
+  if (kind === 'custom' && Array.isArray(customBones) && customBones.length) {
+    return customBones;
+  }
   if (kind === 'head') {
     return [
-      { id: 'neck', name: '목', x: [-40, 45], y: [-70, 70], z: [-35, 35] },
-      { id: 'head', name: '두상', x: [-30, 35], y: [-45, 45], z: [-25, 25] },
-      { id: 'jaw', name: '턱', x: [0, 35], y: [-8, 8], z: [-5, 5] }
+      { id: 'head', name: '두상 회전', x: [-50, 50], y: [-85, 85], z: [-40, 40] }
     ];
   }
-  if (kind === 'hand') {
+  if (kind === 'hand' || kind === 'handLeft') {
     return [
-      { id: 'wrist', name: '손목', x: [-75, 75], y: [-90, 90], z: [-45, 45] },
-      { id: 'thumb1', name: '엄지 뿌리', x: [-45, 65], y: [-50, 60], z: [-45, 45] },
-      { id: 'thumb2', name: '엄지 중간', x: [-10, 85], y: [0, 0], z: [0, 0] },
-      { id: 'thumb3', name: '엄지 끝', x: [-10, 85], y: [0, 0], z: [0, 0] },
-      { id: 'index1', name: '검지 1마디', x: [-20, 90], y: [0, 0], z: [-25, 25] },
-      { id: 'index2', name: '검지 2마디', x: [0, 105], y: [0, 0], z: [0, 0] },
-      { id: 'index3', name: '검지 끝', x: [0, 85], y: [0, 0], z: [0, 0] },
-      { id: 'middle1', name: '중지 1마디', x: [-20, 90], y: [0, 0], z: [-20, 20] },
-      { id: 'middle2', name: '중지 2마디', x: [0, 105], y: [0, 0], z: [0, 0] },
-      { id: 'middle3', name: '중지 끝', x: [0, 85], y: [0, 0], z: [0, 0] },
-      { id: 'ring1', name: '약지 1마디', x: [-20, 90], y: [0, 0], z: [-20, 20] },
-      { id: 'ring2', name: '약지 2마디', x: [0, 105], y: [0, 0], z: [0, 0] },
-      { id: 'ring3', name: '약지 끝', x: [0, 85], y: [0, 0], z: [0, 0] },
-      { id: 'pinky1', name: '소지 1마디', x: [-20, 90], y: [0, 0], z: [-25, 25] },
-      { id: 'pinky2', name: '소지 2마디', x: [0, 105], y: [0, 0], z: [0, 0] },
-      { id: 'pinky3', name: '소지 끝', x: [0, 85], y: [0, 0], z: [0, 0] }
+      { id: 'wrist', name: '손목 전체', x: [-75, 75], y: [-90, 90], z: [-55, 55] },
+      { id: 'thumb1', name: '엄지 뿌리', x: [-55, 65], y: [-55, 55], z: [-55, 55] },
+      { id: 'thumb2', name: '엄지 중간', x: [-20, 85], y: [-25, 25], z: [-25, 25] },
+      { id: 'thumb3', name: '엄지 끝', x: [-15, 85], y: [-15, 15], z: [-15, 15] },
+      { id: 'index1', name: '검지 1마디', x: [-25, 95], y: [-25, 25], z: [-25, 25] },
+      { id: 'index2', name: '검지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
+      { id: 'index3', name: '검지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] },
+      { id: 'middle1', name: '중지 1마디', x: [-25, 95], y: [-20, 20], z: [-20, 20] },
+      { id: 'middle2', name: '중지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
+      { id: 'middle3', name: '중지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] },
+      { id: 'ring1', name: '약지 1마디', x: [-25, 95], y: [-20, 20], z: [-20, 20] },
+      { id: 'ring2', name: '약지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
+      { id: 'ring3', name: '약지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] },
+      { id: 'pinky1', name: '소지 1마디', x: [-25, 95], y: [-25, 25], z: [-25, 25] },
+      { id: 'pinky2', name: '소지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
+      { id: 'pinky3', name: '소지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] }
     ];
   }
   return [
     { id: 'pelvis', name: '골반(전체)', x: [-60, 60], y: [-180, 180], z: [-45, 45] },
     { id: 'spine', name: '허리·척추', x: [-45, 55], y: [-50, 50], z: [-35, 35] },
     { id: 'chest', name: '흉곽', x: [-35, 40], y: [-45, 45], z: [-30, 30] },
-    { id: 'neck', name: '목·머리', x: [-45, 45], y: [-75, 75], z: [-35, 35] },
-    { id: 'lShoulder', name: '왼 어깨', x: [-160, 70], y: [-80, 80], z: [-160, 35] },
-    { id: 'lElbow', name: '왼 팔꿈치', x: [-145, 5], y: [-45, 45], z: [0, 0] },
-    { id: 'lWrist', name: '왼 손목', x: [-70, 70], y: [-60, 60], z: [-40, 40] },
-    { id: 'rShoulder', name: '오른 어깨', x: [-160, 70], y: [-80, 80], z: [-35, 160] },
-    { id: 'rElbow', name: '오른 팔꿈치', x: [-145, 5], y: [-45, 45], z: [0, 0] },
-    { id: 'rWrist', name: '오른 손목', x: [-70, 70], y: [-60, 60], z: [-40, 40] },
-    { id: 'lHip', name: '왼 고관절', x: [-125, 45], y: [-50, 50], z: [-70, 25] },
-    { id: 'lKnee', name: '왼 무릎', x: [0, 145], y: [0, 0], z: [0, 0] },
+    { id: 'neck', name: '목', x: [-40, 40], y: [-65, 65], z: [-30, 30] },
+    { id: 'head', name: '머리', x: [-35, 35], y: [-55, 55], z: [-25, 25] },
+    { id: 'lShoulder', name: '왼 어깨', x: [-140, 120], y: [-90, 90], z: [-120, 120] },
+    { id: 'lElbow', name: '왼 팔꿈치', x: [-140, 140], y: [-140, 140], z: [-140, 140] },
+    { id: 'lWrist', name: '왼 손목', x: [-70, 70], y: [-60, 60], z: [-50, 50] },
+    { id: 'rShoulder', name: '오른 어깨', x: [-140, 120], y: [-90, 90], z: [-120, 120] },
+    { id: 'rElbow', name: '오른 팔꿈치', x: [-140, 140], y: [-140, 140], z: [-140, 140] },
+    { id: 'rWrist', name: '오른 손목', x: [-70, 70], y: [-60, 60], z: [-50, 50] },
+    { id: 'lHip', name: '왼 고관절', x: [-125, 55], y: [-55, 55], z: [-75, 45] },
+    { id: 'lKnee', name: '왼 무릎', x: [-10, 145], y: [-15, 15], z: [-15, 15] },
     { id: 'lAnkle', name: '왼 발목', x: [-45, 50], y: [-25, 25], z: [-25, 25] },
-    { id: 'rHip', name: '오른 고관절', x: [-125, 45], y: [-50, 50], z: [-25, 70] },
-    { id: 'rKnee', name: '오른 무릎', x: [0, 145], y: [0, 0], z: [0, 0] },
+    { id: 'rHip', name: '오른 고관절', x: [-125, 55], y: [-55, 55], z: [-45, 75] },
+    { id: 'rKnee', name: '오른 무릎', x: [-10, 145], y: [-15, 15], z: [-15, 15] },
     { id: 'rAnkle', name: '오른 발목', x: [-45, 50], y: [-25, 25], z: [-25, 25] }
   ];
 }
@@ -637,18 +645,67 @@ export class PerspectiveViewport3D {
   }
 }
 
-// --- 2. Three.js Articulated 3D Pose Studio (Head, Full Body, Hand + Light Gizmo + True Aspect Ratio) ---
+// --- 2. Three.js Real Anatomical 3D Pose Studio (GLB Real Hand/Head/Body + Custom .glb Loader + Light Gizmo) ---
+
+const glbArrayBufferCache = new Map();
+
+const HAND_BONE_MAP = {
+  wrist: ['wrist'],
+  thumb1: ['thumb-metacarpal'],
+  thumb2: ['thumb-phalanx-proximal'],
+  thumb3: ['thumb-phalanx-distal'],
+  index1: ['index-finger-phalanx-proximal'],
+  index2: ['index-finger-phalanx-intermediate'],
+  index3: ['index-finger-phalanx-distal'],
+  middle1: ['middle-finger-phalanx-proximal'],
+  middle2: ['middle-finger-phalanx-intermediate'],
+  middle3: ['middle-finger-phalanx-distal'],
+  ring1: ['ring-finger-phalanx-proximal'],
+  ring2: ['ring-finger-phalanx-intermediate'],
+  ring3: ['ring-finger-phalanx-distal'],
+  pinky1: ['pinky-finger-phalanx-proximal'],
+  pinky2: ['pinky-finger-phalanx-intermediate'],
+  pinky3: ['pinky-finger-phalanx-distal']
+};
+
+const BODY_BONE_MAP = {
+  pelvis: ['mixamorighips', 'hips'],
+  spine: ['mixamorigspine', 'spine'],
+  chest: ['mixamorigspine2', 'mixamorigspine1', 'spine2', 'chest'],
+  neck: ['mixamorigneck', 'neck'],
+  head: ['mixamorighead', 'head'],
+  lShoulder: ['mixamorigleftarm', 'leftarm', 'upperarm_l'],
+  lElbow: ['mixamorigleftforearm', 'leftforearm', 'forearm_l'],
+  lWrist: ['mixamoriglefthand', 'lefthand', 'hand_l'],
+  rShoulder: ['mixamorigrightarm', 'rightarm', 'upperarm_r'],
+  rElbow: ['mixamorigrightforearm', 'rightforearm', 'forearm_r'],
+  rWrist: ['mixamorigrighthand', 'righthand', 'hand_r'],
+  lHip: ['mixamorigleftupleg', 'leftupleg', 'thigh_l'],
+  lKnee: ['mixamorigleftleg', 'leftleg', 'shin_l'],
+  lAnkle: ['mixamorigleftfoot', 'leftfoot', 'foot_l'],
+  rHip: ['mixamorigrightupleg', 'rightupleg', 'thigh_r'],
+  rKnee: ['mixamorigrightleg', 'rightleg', 'shin_r'],
+  rAnkle: ['mixamorigrightfoot', 'rightfoot', 'foot_r']
+};
 
 export class PoseViewport3D {
-  constructor(containerEl, onJointTapped) {
+  constructor(containerEl, callbacks) {
     this.container = containerEl;
-    this.onJointTapped = onJointTapped;
+    this.onJointTapped = typeof callbacks === 'function' ? callbacks : callbacks?.onJointTapped;
+    this.onStatusChange = typeof callbacks === 'function' ? null : callbacks?.onStatusChange;
+    this.onCustomBonesDiscovered = typeof callbacks === 'function' ? null : callbacks?.onCustomBonesDiscovered;
+
     this.disposed = false;
     this.currentModelKind = null;
-    this.jointGroups = {};
+    this.loadToken = 0;
+    this.jointNodes = {};
+    this.jointMarkers = {};
     this.jointMarkerMats = {};
+    this.clayMaterials = [];
     this.pickableMeshes = [];
     this.lightGizmoGroup = null;
+    this.customArrayBuffer = null;
+    this.loader = new GLTFLoader();
 
     const w = Math.max(120, containerEl.clientWidth || 320);
     const h = Math.max(120, containerEl.clientHeight || 245);
@@ -658,22 +715,24 @@ export class PoseViewport3D {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#14171f');
 
-    this.camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 100);
-    this.camera.position.set(0.8, 1.2, 4.5);
+    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.05, 100);
+    this.camera.position.set(0.5, 0.9, 3.0);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     containerEl.insertBefore(this.renderer.domElement, containerEl.firstChild);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
 
-    this.ambLight = new THREE.AmbientLight('#b6c8e0', 0.6);
-    this.keyLight = new THREE.DirectionalLight('#fff6e5', 2.2);
+    this.ambLight = new THREE.AmbientLight('#b6c8e0', 0.65);
+    this.keyLight = new THREE.DirectionalLight('#fff6e5', 2.3);
     this.keyLight.castShadow = true;
-    this.rimLight = new THREE.DirectionalLight('#7cb3ff', 0.75);
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.rimLight = new THREE.DirectionalLight('#7cb3ff', 0.85);
     this.rimLight.position.set(-4, 4, -5);
     this.scene.add(this.ambLight, this.keyLight, this.rimLight);
 
@@ -717,63 +776,275 @@ export class PoseViewport3D {
       this.raycaster.setFromCamera(ndc, this.camera);
       const hits = this.raycaster.intersectObjects(this.pickableMeshes, false);
       if (hits.length && hits[0].object.userData.jointId) {
-        this.onJointTapped(hits[0].object.userData.jointId);
+        this.onJointTapped?.(hits[0].object.userData.jointId);
       }
     });
+  }
+
+  async loadCustomGLBFile(file, state, selectedJointId) {
+    this.customArrayBuffer = await file.arrayBuffer();
+    this.currentModelKind = null;
+    state.modelKind = 'custom';
+    state.joints = {};
+    this.sync(state, selectedJointId);
   }
 
   sync(state, selectedJointId) {
     if (this.currentModelKind !== state.modelKind) {
       this.currentModelKind = state.modelKind;
-      this.rebuildRig(state.modelKind);
-      if (state.modelKind === 'head') {
-        this.camera.position.set(0.45, 0.25, 2.35);
-        this.controls.target.set(0, 0.12, 0);
-      } else if (state.modelKind === 'hand') {
-        this.camera.position.set(0.28, 0.55, 2.45);
-        this.controls.target.set(0, 0.45, 0);
+      this.loadModelForKind(state.modelKind, state, selectedJointId);
+    } else {
+      this.applyPoseAndLighting(state, selectedJointId);
+    }
+  }
+
+  async loadModelForKind(kind, state, selectedJointId) {
+    const token = ++this.loadToken;
+    this.clearRig();
+
+    // Reset camera nicely per model kind
+    if (kind === 'head') {
+      this.camera.position.set(0.35, 0.15, 2.35);
+      this.controls.target.set(0, 0.05, 0);
+    } else if (kind === 'hand' || kind === 'handLeft') {
+      this.camera.position.set(0.3, 0.25, 2.35);
+      this.controls.target.set(0, 0.08, 0);
+    } else if (kind === 'custom') {
+      this.camera.position.set(0.5, 0.45, 2.8);
+      this.controls.target.set(0, 0.1, 0);
+    } else {
+      this.camera.position.set(0.65, 1.05, 3.2);
+      this.controls.target.set(0, 0.92, 0);
+    }
+    this.controls.update();
+
+    try {
+      let buffer = null;
+      if (kind === 'custom') {
+        if (!this.customArrayBuffer) {
+          this.onStatusChange?.('불러올 .glb 파일을 선택하세요');
+          return;
+        }
+        buffer = this.customArrayBuffer;
       } else {
-        this.camera.position.set(0.85, 1.15, 4.7);
-        this.controls.target.set(0, 0.95, 0);
+        const url = REAL_MODEL_URLS[kind];
+        if (!url) throw new Error('No URL');
+        if (glbArrayBufferCache.has(url)) {
+          buffer = glbArrayBufferCache.get(url);
+        } else {
+          this.onStatusChange?.('리얼 3D 모델 불러오는 중...');
+          const res = await fetch(url);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          buffer = await res.arrayBuffer();
+          glbArrayBufferCache.set(url, buffer);
+        }
       }
-      this.controls.update();
+
+      if (this.disposed || token !== this.loadToken) return;
+
+      const gltf = await new Promise((resolve, reject) => {
+        // Slice buffer so GLTFLoader never mutates cached original
+        this.loader.parse(buffer.slice(0), '', resolve, reject);
+      });
+      if (this.disposed || token !== this.loadToken) return;
+
+      this.mountLoadedGLTF(gltf.scene, kind);
+      this.onStatusChange?.('');
+      this.applyPoseAndLighting(state, selectedJointId);
+    } catch {
+      if (this.disposed || token !== this.loadToken) return;
+      this.onStatusChange?.('오프라인 기본 모델로 표시 중');
+      this.mountFallbackModel(kind);
+      this.applyPoseAndLighting(state, selectedJointId);
+    }
+  }
+
+  clearRig() {
+    while (this.rigContainer.children.length) {
+      this.rigContainer.remove(this.rigContainer.children[0]);
+    }
+    this.jointNodes = {};
+    this.jointMarkers = {};
+    this.jointMarkerMats = {};
+    this.clayMaterials = [];
+    this.pickableMeshes = [];
+  }
+
+  mountLoadedGLTF(sceneRoot, kind) {
+    const wrapper = new THREE.Group();
+    wrapper.add(sceneRoot);
+
+    // Orient WebXR hands so fingers stand upright naturally facing the user
+    if (kind === 'hand' || kind === 'handLeft') {
+      sceneRoot.rotation.set(Math.PI * 0.5, 0, 0);
     }
 
-    for (const [jid, grp] of Object.entries(this.jointGroups)) {
+    // Apply clean clay sculpting material so light/shadow & silhouette planes read crisply for drawing!
+    const clayMat = new THREE.MeshStandardMaterial({
+      color: '#ddd7cf',
+      roughness: 0.72,
+      metalness: 0.04,
+      side: THREE.DoubleSide
+    });
+    this.clayMaterials.push(clayMat);
+
+    sceneRoot.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.material = clayMat;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    // Normalize scale & center via Box3
+    wrapper.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(wrapper);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+    const targetDim = kind === 'fullBody' ? 1.88 : (kind === 'head' ? 1.25 : 1.45);
+    const s = targetDim / maxDim;
+    wrapper.scale.setScalar(s);
+
+    wrapper.updateMatrixWorld(true);
+    const normBox = new THREE.Box3().setFromObject(wrapper);
+    const normCenter = new THREE.Vector3();
+    normBox.getCenter(normCenter);
+
+    if (kind === 'fullBody') {
+      wrapper.position.set(-normCenter.x, -normBox.min.y, -normCenter.z);
+    } else {
+      wrapper.position.set(-normCenter.x, -normCenter.y, -normCenter.z);
+    }
+
+    // Map real skeleton bones (preserving rest quaternion so rotations never twist!)
+    const allBones = [];
+    sceneRoot.traverse((obj) => {
+      if (obj.isBone || obj.type === 'Bone') {
+        obj.userData.restQuat = obj.quaternion.clone();
+        allBones.push(obj);
+      }
+    });
+
+    const normalizeName = (n) => (n || '').toLowerCase().replace(/:/g, '').trim();
+
+    if (kind === 'head') {
+      const pivot = new THREE.Group();
+      pivot.add(wrapper);
+      pivot.userData.restQuat = pivot.quaternion.clone();
+      this.jointNodes.head = pivot;
+      this.rigContainer.add(pivot);
+    } else if (kind === 'hand' || kind === 'handLeft') {
+      this.rigContainer.add(wrapper);
+      for (const [jid, aliases] of Object.entries(HAND_BONE_MAP)) {
+        const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
+        if (bone) {
+          this.jointNodes[jid] = bone;
+          this.attachJointMarker(bone, jid, 0.009);
+        }
+      }
+      // Fallback: if wrist bone wasn't matched, allow whole wrapper rotation
+      if (!this.jointNodes.wrist) {
+        wrapper.userData.restQuat = wrapper.quaternion.clone();
+        this.jointNodes.wrist = wrapper;
+      }
+    } else if (kind === 'fullBody') {
+      this.rigContainer.add(wrapper);
+      for (const [jid, aliases] of Object.entries(BODY_BONE_MAP)) {
+        const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
+        if (bone) {
+          this.jointNodes[jid] = bone;
+          this.attachJointMarker(bone, jid, 3.8);
+        }
+      }
+    } else if (kind === 'custom') {
+      const pivot = new THREE.Group();
+      pivot.add(wrapper);
+      pivot.userData.restQuat = pivot.quaternion.clone();
+      this.rigContainer.add(pivot);
+
+      const discovered = [{ id: 'root', name: '전체 회전', x: [-180, 180], y: [-180, 180], z: [-180, 180] }];
+      this.jointNodes.root = pivot;
+
+      allBones.slice(0, 24).forEach((bone, idx) => {
+        const jid = `bone_${idx}`;
+        this.jointNodes[jid] = bone;
+        discovered.push({
+          id: jid,
+          name: (bone.name || `관절 ${idx + 1}`).replace(/^mixamorig:?/i, '').slice(0, 14),
+          x: [-120, 120],
+          y: [-120, 120],
+          z: [-120, 120]
+        });
+      });
+      this.onCustomBonesDiscovered?.(discovered);
+    }
+  }
+
+  attachJointMarker(bone, jid, radius) {
+    const mat = new THREE.MeshBasicMaterial({ color: '#9ca3af', transparent: true, opacity: 0.7, depthTest: false });
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 10), mat);
+    dot.userData.jointId = jid;
+    dot.renderOrder = 10;
+    bone.add(dot);
+    this.jointMarkers[jid] = dot;
+    this.jointMarkerMats[jid] = mat;
+    this.pickableMeshes.push(dot);
+  }
+
+  applyPoseAndLighting(state, selectedJointId) {
+    // 1. Apply joint delta rotations cleanly onto restQuat
+    for (const [jid, node] of Object.entries(this.jointNodes)) {
       const a = state.joints[jid] || { x: 0, y: 0, z: 0 };
-      grp.rotation.set(
+      const rest = node.userData.restQuat || new THREE.Quaternion();
+      const deltaEuler = new THREE.Euler(
         (a.x * Math.PI) / 180,
         (a.y * Math.PI) / 180,
-        (a.z * Math.PI) / 180
+        (a.z * Math.PI) / 180,
+        'XYZ'
       );
+      const deltaQuat = new THREE.Quaternion().setFromEuler(deltaEuler);
+      node.quaternion.copy(rest).multiply(deltaQuat);
     }
 
-    for (const [jid, mat] of Object.entries(this.jointMarkerMats)) {
-      if (jid === selectedJointId) {
-        mat.color.set('#f97316');
-        mat.emissive.set('#9a3412');
-      } else {
-        mat.color.set('#9ca3af');
-        mat.emissive.set('#000000');
+    // 2. Wireframe & Joint Dots visibility
+    const wire = Boolean(state.showWireframe);
+    for (const mat of this.clayMaterials) {
+      mat.wireframe = wire;
+    }
+    const showDots = Boolean(state.showJointDots);
+    for (const [jid, dot] of Object.entries(this.jointMarkers)) {
+      dot.visible = showDots;
+      const mat = this.jointMarkerMats[jid];
+      if (mat) {
+        if (jid === selectedJointId) {
+          mat.color.set('#f97316');
+          mat.opacity = 0.95;
+        } else {
+          mat.color.set('#94a3b8');
+          mat.opacity = 0.55;
+        }
       }
     }
 
+    // 3. Light Direction & Blender-style Orange Light Gizmo
     const az = (state.light.azimuth * Math.PI) / 180;
     const el = (state.light.elevation * Math.PI) / 180;
     this.keyLight.position.set(8 * Math.cos(el) * Math.sin(az), 8 * Math.sin(el), 8 * Math.cos(el) * Math.cos(az));
     this.keyLight.intensity = state.light.intensity;
     this.ambLight.intensity = state.light.ambient;
 
-    // Blender-Style Visible Orange Light Position Gizmo around the character/head/hand!
     if (this.lightGizmoGroup) {
       this.scene.remove(this.lightGizmoGroup);
       this.lightGizmoGroup = null;
     }
-    const showGizmo = state.showLightGizmo !== false;
-    if (showGizmo) {
-      const targetY = state.modelKind === 'fullBody' ? 0.95 : (state.modelKind === 'hand' ? 0.42 : 0.15);
-      const radius = state.modelKind === 'fullBody' ? 1.85 : 0.95;
-      const gScale = state.modelKind === 'fullBody' ? 0.28 : 0.16;
+    if (state.showLightGizmo !== false) {
+      const targetY = state.modelKind === 'fullBody' ? 0.95 : 0.08;
+      const radius = state.modelKind === 'fullBody' ? 1.55 : 0.95;
+      const gScale = state.modelKind === 'fullBody' ? 0.24 : 0.15;
       const targetVec = new THREE.Vector3(0, targetY, 0);
       const bulbPos = new THREE.Vector3(
         radius * Math.cos(el) * Math.sin(az),
@@ -785,168 +1056,45 @@ export class PoseViewport3D {
     }
   }
 
-  rebuildRig(kind) {
-    while (this.rigContainer.children.length) {
-      this.rigContainer.remove(this.rigContainer.children[0]);
+  // Smooth rounded fallback if completely offline before first cache
+  mountFallbackModel(kind) {
+    const mat = new THREE.MeshStandardMaterial({ color: '#ddd7cf', roughness: 0.72 });
+    this.clayMaterials.push(mat);
+    const root = new THREE.Group();
+    root.userData.restQuat = root.quaternion.clone();
+
+    if (kind === 'head') {
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 24), mat);
+      skull.scale.set(0.82, 1.05, 0.92);
+      const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 20), mat);
+      jaw.position.set(0, -0.32, 0.12);
+      jaw.scale.set(0.85, 0.85, 0.9);
+      root.add(skull, jaw);
+      this.jointNodes.head = root;
+    } else {
+      const sphere = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 0.75, 12, 24), mat);
+      root.add(sphere);
+      this.jointNodes.wrist = root;
+      this.jointNodes.pelvis = root;
     }
-    this.jointGroups = {};
-    this.jointMarkerMats = {};
-    this.pickableMeshes = [];
-
-    if (kind === 'head') this.rigContainer.add(this.buildAsaroHead());
-    else if (kind === 'hand') this.rigContainer.add(this.buildHand());
-    else this.rigContainer.add(this.buildFullBody());
-  }
-
-  bodyMat() {
-    return new THREE.MeshStandardMaterial({ color: '#dcd7d0', roughness: 0.72 });
-  }
-
-  makeJoint(id, pos, markerRadius) {
-    const grp = new THREE.Group();
-    grp.position.set(...pos);
-    const mat = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.55 });
-    this.jointMarkerMats[id] = mat;
-    const sphere = new THREE.Mesh(new THREE.SphereGeometry(markerRadius, 14, 14), mat);
-    sphere.userData.jointId = id;
-    this.pickableMeshes.push(sphere);
-    grp.add(sphere);
-    this.jointGroups[id] = grp;
-    return grp;
-  }
-
-  makeSegment(geo, offset, jointId) {
-    const mesh = new THREE.Mesh(geo, this.bodyMat());
-    mesh.position.set(...offset);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.userData.jointId = jointId;
-    this.pickableMeshes.push(mesh);
-    return mesh;
-  }
-
-  buildAsaroHead() {
-    const root = new THREE.Group();
-    const bust = this.makeSegment(new THREE.BoxGeometry(0.95, 0.28, 0.45), [0, -0.35, 0], 'neck');
-    root.add(bust);
-
-    const neck = this.makeJoint('neck', [0, -0.2, 0], 0.07);
-    neck.add(this.makeSegment(new THREE.CylinderGeometry(0.12, 0.14, 0.28, 14), [0, 0.14, 0], 'neck'));
-    root.add(neck);
-
-    const head = this.makeJoint('head', [0, 0.28, 0.02], 0.06);
-    head.add(this.makeSegment(new THREE.BoxGeometry(0.44, 0.48, 0.50), [0, 0.24, -0.02], 'head'));
-    head.add(this.makeSegment(new THREE.BoxGeometry(0.40, 0.08, 0.14), [0, 0.28, 0.21], 'head'));
-    head.add(this.makeSegment(new THREE.BoxGeometry(0.14, 0.12, 0.12), [-0.15, 0.15, 0.19], 'head'));
-    head.add(this.makeSegment(new THREE.BoxGeometry(0.14, 0.12, 0.12), [0.15, 0.15, 0.19], 'head'));
-    const nose = this.makeSegment(new THREE.BoxGeometry(0.07, 0.15, 0.12), [0, 0.18, 0.26], 'head');
-    nose.rotation.x = -0.22;
-    head.add(nose);
-    head.add(this.makeSegment(new THREE.BoxGeometry(0.04, 0.15, 0.09), [-0.23, 0.17, -0.02], 'head'));
-    head.add(this.makeSegment(new THREE.BoxGeometry(0.04, 0.15, 0.09), [0.23, 0.17, -0.02], 'head'));
-
-    const jaw = this.makeJoint('jaw', [0, 0.09, 0.05], 0.04);
-    jaw.add(this.makeSegment(new THREE.BoxGeometry(0.28, 0.16, 0.26), [0, -0.06, 0.11], 'jaw'));
-    head.add(jaw);
-    neck.add(head);
-    return root;
-  }
-
-  buildFullBody() {
-    const root = new THREE.Group();
-    const pelvis = this.makeJoint('pelvis', [0, 0.96, 0], 0.06);
-    pelvis.add(this.makeSegment(new THREE.BoxGeometry(0.34, 0.18, 0.22), [0, 0, 0], 'pelvis'));
-    root.add(pelvis);
-
-    const spine = this.makeJoint('spine', [0, 0.11, 0], 0.055);
-    spine.add(this.makeSegment(new THREE.CylinderGeometry(0.11, 0.12, 0.18, 12), [0, 0.09, 0], 'spine'));
-    pelvis.add(spine);
-
-    const chest = this.makeJoint('chest', [0, 0.18, 0], 0.055);
-    chest.add(this.makeSegment(new THREE.BoxGeometry(0.40, 0.34, 0.24), [0, 0.17, 0], 'chest'));
-    spine.add(chest);
-
-    const neck = this.makeJoint('neck', [0, 0.36, 0], 0.045);
-    neck.add(this.makeSegment(new THREE.CylinderGeometry(0.055, 0.06, 0.10, 10), [0, 0.05, 0], 'neck'));
-    neck.add(this.makeSegment(new THREE.BoxGeometry(0.20, 0.25, 0.22), [0, 0.21, 0.02], 'neck'));
-    chest.add(neck);
-
-    const addArm = (side, p) => {
-      const sh = this.makeJoint(`${p}Shoulder`, [side * 0.25, 0.29, 0], 0.055);
-      sh.add(this.makeSegment(new THREE.CapsuleGeometry(0.052, 0.22, 4, 8), [0, -0.16, 0], `${p}Shoulder`));
-      chest.add(sh);
-
-      const el = this.makeJoint(`${p}Elbow`, [0, -0.31, 0], 0.046);
-      el.add(this.makeSegment(new THREE.CapsuleGeometry(0.044, 0.19, 4, 8), [0, -0.14, 0], `${p}Elbow`));
-      sh.add(el);
-
-      const wr = this.makeJoint(`${p}Wrist`, [0, -0.27, 0], 0.036);
-      wr.add(this.makeSegment(new THREE.BoxGeometry(0.08, 0.15, 0.04), [0, -0.08, 0], `${p}Wrist`));
-      el.add(wr);
-    };
-
-    const addLeg = (side, p) => {
-      const hip = this.makeJoint(`${p}Hip`, [side * 0.11, -0.06, 0], 0.06);
-      hip.add(this.makeSegment(new THREE.CapsuleGeometry(0.072, 0.30, 4, 8), [0, -0.22, 0], `${p}Hip`));
-      pelvis.add(hip);
-
-      const kn = this.makeJoint(`${p}Knee`, [0, -0.43, 0], 0.052);
-      kn.add(this.makeSegment(new THREE.CapsuleGeometry(0.058, 0.30, 4, 8), [0, -0.21, 0], `${p}Knee`));
-      hip.add(kn);
-
-      const an = this.makeJoint(`${p}Ankle`, [0, -0.41, 0], 0.042);
-      an.add(this.makeSegment(new THREE.BoxGeometry(0.10, 0.07, 0.22), [0, -0.04, 0.05], `${p}Ankle`));
-      kn.add(an);
-    };
-
-    addArm(-1, 'l');
-    addArm(1, 'r');
-    addLeg(-1, 'l');
-    addLeg(1, 'r');
-    return root;
-  }
-
-  buildHand() {
-    const root = new THREE.Group();
-    root.add(this.makeSegment(new THREE.CylinderGeometry(0.13, 0.15, 0.36, 14), [0, -0.22, 0], 'wrist'));
-
-    const wrist = this.makeJoint('wrist', [0, 0, 0], 0.07);
-    wrist.add(this.makeSegment(new THREE.BoxGeometry(0.56, 0.58, 0.16), [0, 0.30, 0], 'wrist'));
-    root.add(wrist);
-
-    const addFinger = (parent, p, basePos, lens, r) => {
-      const j1 = this.makeJoint(`${p}1`, basePos, r * 0.95);
-      j1.add(this.makeSegment(new THREE.CapsuleGeometry(r, Math.max(0.04, lens[0] - r * 1.4), 4, 8), [0, lens[0] * 0.5, 0], `${p}1`));
-      parent.add(j1);
-
-      const j2 = this.makeJoint(`${p}2`, [0, lens[0], 0], r * 0.88);
-      j2.add(this.makeSegment(new THREE.CapsuleGeometry(r * 0.9, Math.max(0.03, lens[1] - r * 1.3), 4, 8), [0, lens[1] * 0.5, 0], `${p}2`));
-      j1.add(j2);
-
-      const j3 = this.makeJoint(`${p}3`, [0, lens[1], 0], r * 0.8);
-      j3.add(this.makeSegment(new THREE.CapsuleGeometry(r * 0.82, Math.max(0.02, lens[2] - r * 1.2), 4, 8), [0, lens[2] * 0.5, 0], `${p}3`));
-      j2.add(j3);
-    };
-
-    addFinger(wrist, 'index', [-0.20, 0.59, 0], [0.24, 0.17, 0.13], 0.045);
-    addFinger(wrist, 'middle', [-0.07, 0.61, 0], [0.27, 0.19, 0.14], 0.047);
-    addFinger(wrist, 'ring', [0.07, 0.59, 0], [0.24, 0.17, 0.13], 0.044);
-    addFinger(wrist, 'pinky', [0.20, 0.55, 0], [0.19, 0.14, 0.11], 0.039);
-
-    const thumbPivot = new THREE.Group();
-    thumbPivot.position.set(-0.29, 0.24, 0.05);
-    thumbPivot.rotation.set(0, 0.4, 0.65);
-    wrist.add(thumbPivot);
-    addFinger(thumbPivot, 'thumb', [0, 0, 0], [0.20, 0.16, 0.13], 0.05);
-
-    return root;
+    this.rigContainer.add(root);
   }
 
   snapshot() {
+    // Hide joint pick dots during snapshot for clean art reference capture
+    const prevDots = {};
+    for (const [jid, dot] of Object.entries(this.jointMarkers)) {
+      prevDots[jid] = dot.visible;
+      dot.visible = false;
+    }
     this.renderer.render(this.scene, this.camera);
     const dom = this.renderer.domElement;
+    const dataUrl = dom.toDataURL('image/png');
+    for (const [jid, dot] of Object.entries(this.jointMarkers)) {
+      dot.visible = prevDots[jid];
+    }
     return {
-      dataUrl: dom.toDataURL('image/png'),
+      dataUrl,
       width: dom.width || this.width,
       height: dom.height || this.height
     };

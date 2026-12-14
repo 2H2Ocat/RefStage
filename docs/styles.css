@@ -330,6 +330,122 @@ html, body {
   touch-action: none;
 }
 
+/* Draggable Vanishing Point Handles on Canvas Cards */
+.vp-handle {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  min-width: 26px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: #090a0d;
+  font-size: 9px;
+  font-weight: 800;
+  border: 2px solid #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 12;
+  touch-action: none;
+  cursor: move;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+/* Visual Interactive Crop Box inside Inspector */
+.crop-stage {
+  position: relative;
+  width: 100%;
+  max-height: 220px;
+  background: #090a0d;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.crop-img-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  max-height: 220px;
+  touch-action: none;
+}
+
+.crop-img-wrap img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+}
+
+.crop-box {
+  position: absolute;
+  border: 2px solid #38bdf8;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.62);
+  background: transparent;
+  cursor: move;
+  touch-action: none;
+}
+
+.crop-corner {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2.5px solid #38bdf8;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+
+.crop-corner.tl { left: 0%; top: 0%; }
+.crop-corner.tr { left: 100%; top: 0%; }
+.crop-corner.bl { left: 0%; top: 100%; }
+.crop-corner.br { left: 100%; top: 100%; }
+
+/* 3D Loading & Quick Copy Strip */
+.viewport-3d-status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(12, 14, 20, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f3f4f6;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.snap-drag-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  border-radius: 10px;
+  padding: 6px 8px;
+  touch-action: auto;
+}
+
+.snap-drag-bar img {
+  width: 56px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  -webkit-touch-callout: default;
+  -webkit-user-drag: element;
+  touch-action: auto;
+}
+
 /* Sticky Notes */
 .sticky-note {
   position: absolute;

@@ -71,6 +71,7 @@
     <input id="input-folder" type="file" webkitdirectory directory multiple accept="image/*" hidden />
     <input id="input-photos" type="file" multiple accept="image/*" hidden />
     <input id="input-board-json" type="file" accept=".json,application/json" hidden />
+    <input id="input-custom-glb" type="file" accept=".glb,.gltf,model/gltf-binary" hidden />
 
     <!-- Toast Notification -->
     <div id="toast" class="hidden"></div>
@@ -126,6 +127,7 @@
         </div>
         <div class="ctx-actions">
           <button id="ctx-edit-3d" class="chip-btn accent hidden">3D 재편집</button>
+          <button id="ctx-copy" class="chip-btn accent">복사</button>
           <button id="ctx-inspect" class="chip-btn">편집</button>
           <button id="ctx-lock" class="chip-btn">잠금</button>
           <button id="ctx-flip" class="chip-btn">반전</button>

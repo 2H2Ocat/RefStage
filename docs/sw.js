@@ -1,4 +1,4 @@
-const CACHE_NAME = 'refstage-pwa-v3';
+const CACHE_NAME = 'refstage-pwa-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -31,7 +31,13 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.hostname.includes('wikimedia.org') || url.hostname.includes('metmuseum.org')) {
+  if (
+    url.hostname.includes('wikimedia.org') ||
+    url.hostname.includes('metmuseum.org') ||
+    url.hostname.includes('openverse.org') ||
+    url.hostname.includes('artic.edu') ||
+    url.hostname.includes('clevelandart.org')
+  ) {
     return;
   }
   event.respondWith(
