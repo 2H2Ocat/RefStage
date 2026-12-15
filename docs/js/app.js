@@ -1596,7 +1596,7 @@ function renderPoseSheet() {
 
   const getPoseHint = () => (
     ps.controlMode === 'drag'
-      ? '노란 손끝·관절점을 원하는 방향으로 드래그 · 배경: 시점'
+      ? '노란 끝점·관절점을 끌어 포즈 조절 · 배경: 시점'
       : '관절점 탭: 3축 링 회전 · 배경 드래그: 시점'
   );
 
@@ -1619,7 +1619,7 @@ function renderPoseSheet() {
         <div class="viewport-3d-toolbar">
           <div class="vp-tool-group">
             <button class="vp-btn ${ps.controlMode === 'ring' ? 'active' : ''}" data-pose-cm="ring">링조작</button>
-            <button class="vp-btn ${ps.controlMode === 'drag' ? 'active' : ''}" data-pose-cm="drag">드래그(시범)</button>
+            <button class="vp-btn ${ps.controlMode === 'drag' ? 'active' : ''}" data-pose-cm="drag">드래그</button>
           </div>
           <div class="vp-tool-group">
             <button id="pose-dots-tog" class="vp-btn ${ps.showJointDots ? 'active' : ''}">점</button>
@@ -1690,7 +1690,7 @@ function renderPoseSheet() {
       const hintEl = body.querySelector('#pose-vp-hint');
       if (hintEl) hintEl.textContent = getPoseHint();
       activeViewport3D.sync(ps, state.selectedJointId);
-      showToast(ps.controlMode === 'drag' ? '드래그 포즈(시범): 노란 손끝을 끌어 손가락을 움직여 보세요' : '기존 링 조작 모드로 전환됨');
+      showToast(ps.controlMode === 'drag' ? '드래그 모드: 노란 끝점·관절을 끌어 포즈를 잡으세요' : '링조작 모드: 관절점을 눌러 3축 링으로 정밀 회전하세요');
     };
   });
 

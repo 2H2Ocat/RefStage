@@ -728,6 +728,14 @@ const JOINT_TO_IK_CHAIN = {
   head: { chain: ['spine', 'chest', 'neck'], effectorJoint: 'head' }
 };
 
+const BODY_IK_CONFIGS = [
+  { id: 'lHandIK', boneJoint: 'lWrist', chain: ['lShoulder', 'lElbow'], focusJoint: 'lElbow' },
+  { id: 'rHandIK', boneJoint: 'rWrist', chain: ['rShoulder', 'rElbow'], focusJoint: 'rElbow' },
+  { id: 'lFootIK', boneJoint: 'lAnkle', chain: ['lHip', 'lKnee'], focusJoint: 'lKnee' },
+  { id: 'rFootIK', boneJoint: 'rAnkle', chain: ['rHip', 'rKnee'], focusJoint: 'rKnee' },
+  { id: 'headIK', boneJoint: 'head', chain: ['spine', 'chest', 'neck'], focusJoint: 'neck' }
+];
+
 const BODY_BONE_MAP = {
   pelvis: ['mixamorighips', 'hips'],
   spine: ['mixamorigspine', 'spine'],
@@ -1342,11 +1350,11 @@ export class PoseViewport3D {
         const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
         if (bone) {
           this.jointNodes[jid] = bone;
-          this.attachJointMarker(bone, jid, 0.036);
+          this.attachJointMarker(bone, jid, 0.017);
         }
       }
 
-      // Attach Gold Fingertip IK Drag Handles for Experimental Drag-to-Pose Mode
+      // Attach Gold Fingertip IK Drag Handles for Drag-to-Pose Mode
       for (const cfg of HAND_IK_CONFIGS) {
         let tipNode = findBone(cfg.tipBone);
         if (!tipNode) {
@@ -1359,7 +1367,7 @@ export class PoseViewport3D {
         }
         if (tipNode) {
           this.rigContainer.updateMatrixWorld(true);
-          this.attachIKHandle(tipNode, cfg.chain, cfg.focusJoint, 0.044);
+          this.attachIKHandle(tipNode, cfg.chain, cfg.focusJoint, 0.022);
         }
       }
 
@@ -1381,7 +1389,7 @@ export class PoseViewport3D {
         this.jointNodes.head = pivot;
         this.rigContainer.add(pivot);
         this.rigContainer.updateMatrixWorld(true);
-        this.attachJointMarker(pivot, 'head', 0.045);
+        this.attachJointMarker(pivot, 'head', 0.024);
       } else if (kind === 'fullBody') {
         this.rigContainer.add(wrapper);
         this.rigContainer.updateMatrixWorld(true);
@@ -1389,7 +1397,15 @@ export class PoseViewport3D {
           const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
           if (bone) {
             this.jointNodes[jid] = bone;
-            this.attachJointMarker(bone, jid, 0.048);
+            this.attachJointMarker(bone, jid, 0.024);
+          }
+        }
+        // Attach Gold Limb-End IK Drag Handles (Hands, Feet, Head) for Full Body Drag Mode!
+        for (const cfg of BODY_IK_CONFIGS) {
+          const targetBone = this.jointNodes[cfg.boneJoint];
+          if (targetBone) {
+            this.rigContainer.updateMatrixWorld(true);
+            this.attachIKHandle(targetBone, cfg.chain, cfg.focusJoint, 0.030);
           }
         }
       } else if (kind === 'custom') {
@@ -1404,7 +1420,7 @@ export class PoseViewport3D {
         allBones.slice(0, 24).forEach((bone, idx) => {
           const jid = `bone_${idx}`;
           this.jointNodes[jid] = bone;
-          this.attachJointMarker(bone, jid, 0.038);
+          this.attachJointMarker(bone, jid, 0.020);
           discovered.push({
             id: jid,
             name: (bone.name || `관절 ${idx + 1}`).replace(/^mixamorig:?/i, '').slice(0, 14),
@@ -1425,30 +1441,43 @@ export class PoseViewport3D {
     const avgScale = Math.max(0.0005, (Math.abs(worldScale.x) + Math.abs(worldScale.y) + Math.abs(worldScale.z)) / 3);
     const localRadius = targetWorldRadius / avgScale;
 
-    const mat = new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.92, depthTest: false });
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(localRadius, 14, 14), mat);
-    dot.renderOrder = 12;
-    dot.visible = false;
-    targetNode.add(dot);
-    this.ikHandleMeshes.push(dot);
-    this.ikHandleMeta.set(dot, { effectorNode: targetNode, chain, focusJoint });
+    // Small sleek visible gold dot + invisible 1.8x touch-friendly hit sphere
+    const hitMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false });
+    const hitSphere = new THREE.Mesh(new THREE.SphereGeometry(localRadius * 1.8, 10, 10), hitMat);
+    hitSphere.renderOrder = 12;
+    hitSphere.visible = false;
+
+    const visMat = new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.94, depthTest: false });
+    const visDot = new THREE.Mesh(new THREE.SphereGeometry(localRadius, 14, 14), visMat);
+    visDot.renderOrder = 13;
+    hitSphere.add(visDot);
+
+    targetNode.add(hitSphere);
+    this.ikHandleMeshes.push(hitSphere);
+    this.ikHandleMeta.set(hitSphere, { effectorNode: targetNode, chain, focusJoint });
   }
 
   attachJointMarker(bone, jid, targetWorldRadius) {
-    // Compute exact local sphere radius so every joint point has consistent touchable size in world space
+    // Compute exact local sphere radius so every joint point looks small & sleek while staying easy to tap
     const worldScale = new THREE.Vector3(1, 1, 1);
     bone.getWorldScale(worldScale);
     const avgScale = Math.max(0.0005, (Math.abs(worldScale.x) + Math.abs(worldScale.y) + Math.abs(worldScale.z)) / 3);
     const localRadius = targetWorldRadius / avgScale;
 
-    const mat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72, depthTest: false });
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(localRadius, 12, 12), mat);
-    dot.userData.jointId = jid;
-    dot.renderOrder = 10;
-    bone.add(dot);
-    this.jointMarkers[jid] = dot;
-    this.jointMarkerMats[jid] = mat;
-    this.pickableMeshes.push(dot);
+    const hitMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false });
+    const hitSphere = new THREE.Mesh(new THREE.SphereGeometry(localRadius * 1.75, 10, 10), hitMat);
+    hitSphere.userData.jointId = jid;
+    hitSphere.renderOrder = 10;
+
+    const visMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.78, depthTest: false });
+    const visDot = new THREE.Mesh(new THREE.SphereGeometry(localRadius, 12, 12), visMat);
+    visDot.renderOrder = 11;
+    hitSphere.add(visDot);
+
+    bone.add(hitSphere);
+    this.jointMarkers[jid] = hitSphere;
+    this.jointMarkerMats[jid] = visMat;
+    this.pickableMeshes.push(hitSphere);
   }
 
   applyPoseAndLighting(state, selectedJointId) {
