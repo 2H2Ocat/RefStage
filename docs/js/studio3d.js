@@ -86,6 +86,7 @@ export function createDefaultPoseState(kind = 'hand') {
     modelKind: kind, // 'head' | 'fullBody' | 'hand' | 'handLeft' | 'custom'
     joints,
     bgMode: 'black', // 'black' | 'white' | 'transparent'
+    controlMode: 'ring', // 'ring' (기존 3축 링) | 'drag' (시범 드래그 IK)
     showLightGizmo: true,
     showJointDots: true,
     showWireframe: false,
@@ -99,47 +100,47 @@ export function getJointDescriptors(kind, customBones = null) {
   }
   if (kind === 'head') {
     return [
-      { id: 'head', name: '두상 회전', x: [-50, 50], y: [-85, 85], z: [-40, 40] }
+      { id: 'head', name: '두상 회전', x: [-90, 90], y: [-180, 180], z: [-90, 90] }
     ];
   }
   if (kind === 'hand' || kind === 'handLeft') {
     return [
-      { id: 'wrist', name: '손목 전체', x: [-75, 75], y: [-90, 90], z: [-55, 55] },
-      { id: 'thumb1', name: '엄지 뿌리', x: [-55, 65], y: [-55, 55], z: [-55, 55] },
-      { id: 'thumb2', name: '엄지 중간', x: [-20, 85], y: [-25, 25], z: [-25, 25] },
-      { id: 'thumb3', name: '엄지 끝', x: [-15, 85], y: [-15, 15], z: [-15, 15] },
-      { id: 'index1', name: '검지 1마디', x: [-25, 95], y: [-25, 25], z: [-25, 25] },
-      { id: 'index2', name: '검지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
-      { id: 'index3', name: '검지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] },
-      { id: 'middle1', name: '중지 1마디', x: [-25, 95], y: [-20, 20], z: [-20, 20] },
-      { id: 'middle2', name: '중지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
-      { id: 'middle3', name: '중지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] },
-      { id: 'ring1', name: '약지 1마디', x: [-25, 95], y: [-20, 20], z: [-20, 20] },
-      { id: 'ring2', name: '약지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
-      { id: 'ring3', name: '약지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] },
-      { id: 'pinky1', name: '소지 1마디', x: [-25, 95], y: [-25, 25], z: [-25, 25] },
-      { id: 'pinky2', name: '소지 2마디', x: [-10, 105], y: [-10, 10], z: [-10, 10] },
-      { id: 'pinky3', name: '소지 끝', x: [-10, 85], y: [-10, 10], z: [-10, 10] }
+      { id: 'wrist', name: '손목 전체', x: [-120, 120], y: [-180, 180], z: [-110, 110] },
+      { id: 'thumb1', name: '엄지 뿌리', x: [-120, 120], y: [-120, 120], z: [-120, 120] },
+      { id: 'thumb2', name: '엄지 중간', x: [-115, 130], y: [-75, 75], z: [-75, 75] },
+      { id: 'thumb3', name: '엄지 끝', x: [-115, 130], y: [-60, 60], z: [-60, 60] },
+      { id: 'index1', name: '검지 1마디', x: [-135, 135], y: [-65, 65], z: [-70, 70] },
+      { id: 'index2', name: '검지 2마디', x: [-145, 145], y: [-45, 45], z: [-45, 45] },
+      { id: 'index3', name: '검지 끝', x: [-130, 130], y: [-45, 45], z: [-45, 45] },
+      { id: 'middle1', name: '중지 1마디', x: [-135, 135], y: [-65, 65], z: [-70, 70] },
+      { id: 'middle2', name: '중지 2마디', x: [-145, 145], y: [-45, 45], z: [-45, 45] },
+      { id: 'middle3', name: '중지 끝', x: [-130, 130], y: [-45, 45], z: [-45, 45] },
+      { id: 'ring1', name: '약지 1마디', x: [-135, 135], y: [-65, 65], z: [-70, 70] },
+      { id: 'ring2', name: '약지 2마디', x: [-145, 145], y: [-45, 45], z: [-45, 45] },
+      { id: 'ring3', name: '약지 끝', x: [-130, 130], y: [-45, 45], z: [-45, 45] },
+      { id: 'pinky1', name: '소지 1마디', x: [-135, 135], y: [-65, 65], z: [-70, 70] },
+      { id: 'pinky2', name: '소지 2마디', x: [-145, 145], y: [-45, 45], z: [-45, 45] },
+      { id: 'pinky3', name: '소지 끝', x: [-130, 130], y: [-45, 45], z: [-45, 45] }
     ];
   }
   return [
-    { id: 'pelvis', name: '골반(전체)', x: [-60, 60], y: [-180, 180], z: [-45, 45] },
-    { id: 'spine', name: '허리·척추', x: [-45, 55], y: [-50, 50], z: [-35, 35] },
-    { id: 'chest', name: '흉곽', x: [-35, 40], y: [-45, 45], z: [-30, 30] },
-    { id: 'neck', name: '목', x: [-40, 40], y: [-65, 65], z: [-30, 30] },
-    { id: 'head', name: '머리', x: [-35, 35], y: [-55, 55], z: [-25, 25] },
-    { id: 'lShoulder', name: '왼 어깨', x: [-140, 120], y: [-90, 90], z: [-120, 120] },
-    { id: 'lElbow', name: '왼 팔꿈치', x: [-140, 140], y: [-140, 140], z: [-140, 140] },
-    { id: 'lWrist', name: '왼 손목', x: [-70, 70], y: [-60, 60], z: [-50, 50] },
-    { id: 'rShoulder', name: '오른 어깨', x: [-140, 120], y: [-90, 90], z: [-120, 120] },
-    { id: 'rElbow', name: '오른 팔꿈치', x: [-140, 140], y: [-140, 140], z: [-140, 140] },
-    { id: 'rWrist', name: '오른 손목', x: [-70, 70], y: [-60, 60], z: [-50, 50] },
-    { id: 'lHip', name: '왼 고관절', x: [-125, 55], y: [-55, 55], z: [-75, 45] },
-    { id: 'lKnee', name: '왼 무릎', x: [-10, 145], y: [-15, 15], z: [-15, 15] },
-    { id: 'lAnkle', name: '왼 발목', x: [-45, 50], y: [-25, 25], z: [-25, 25] },
-    { id: 'rHip', name: '오른 고관절', x: [-125, 55], y: [-55, 55], z: [-45, 75] },
-    { id: 'rKnee', name: '오른 무릎', x: [-10, 145], y: [-15, 15], z: [-15, 15] },
-    { id: 'rAnkle', name: '오른 발목', x: [-45, 50], y: [-25, 25], z: [-25, 25] }
+    { id: 'pelvis', name: '골반(전체)', x: [-120, 120], y: [-180, 180], z: [-120, 120] },
+    { id: 'spine', name: '허리·척추', x: [-90, 95], y: [-110, 110], z: [-75, 75] },
+    { id: 'chest', name: '흉곽', x: [-85, 90], y: [-100, 100], z: [-70, 70] },
+    { id: 'neck', name: '목', x: [-80, 80], y: [-110, 110], z: [-65, 65] },
+    { id: 'head', name: '머리', x: [-80, 80], y: [-110, 110], z: [-65, 65] },
+    { id: 'lShoulder', name: '왼 어깨', x: [-180, 180], y: [-160, 160], z: [-180, 180] },
+    { id: 'lElbow', name: '왼 팔꿈치', x: [-165, 165], y: [-165, 165], z: [-165, 165] },
+    { id: 'lWrist', name: '왼 손목', x: [-120, 120], y: [-120, 120], z: [-120, 120] },
+    { id: 'rShoulder', name: '오른 어깨', x: [-180, 180], y: [-160, 160], z: [-180, 180] },
+    { id: 'rElbow', name: '오른 팔꿈치', x: [-165, 165], y: [-165, 165], z: [-165, 165] },
+    { id: 'rWrist', name: '오른 손목', x: [-120, 120], y: [-120, 120], z: [-120, 120] },
+    { id: 'lHip', name: '왼 고관절', x: [-165, 135], y: [-120, 120], z: [-120, 120] },
+    { id: 'lKnee', name: '왼 무릎', x: [-35, 165], y: [-45, 45], z: [-45, 45] },
+    { id: 'lAnkle', name: '왼 발목', x: [-95, 95], y: [-75, 75], z: [-75, 75] },
+    { id: 'rHip', name: '오른 고관절', x: [-165, 135], y: [-120, 120], z: [-120, 120] },
+    { id: 'rKnee', name: '오른 무릎', x: [-35, 165], y: [-45, 45], z: [-45, 45] },
+    { id: 'rAnkle', name: '오른 발목', x: [-95, 95], y: [-75, 75], z: [-75, 75] }
   ];
 }
 
@@ -687,6 +688,46 @@ const HAND_BONE_MAP = {
   pinky3: ['pinky-finger-phalanx-distal']
 };
 
+const HAND_HIERARCHY_CHAINS = [
+  ['wrist', 'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'],
+  ['wrist', 'index-finger-metacarpal', 'index-finger-phalanx-proximal', 'index-finger-phalanx-intermediate', 'index-finger-phalanx-distal', 'index-finger-tip'],
+  ['wrist', 'middle-finger-metacarpal', 'middle-finger-phalanx-proximal', 'middle-finger-phalanx-intermediate', 'middle-finger-phalanx-distal', 'middle-finger-tip'],
+  ['wrist', 'ring-finger-metacarpal', 'ring-finger-phalanx-proximal', 'ring-finger-phalanx-intermediate', 'ring-finger-phalanx-distal', 'ring-finger-tip'],
+  ['wrist', 'pinky-finger-metacarpal', 'pinky-finger-phalanx-proximal', 'pinky-finger-phalanx-intermediate', 'pinky-finger-phalanx-distal', 'pinky-finger-tip']
+];
+
+const HAND_IK_CONFIGS = [
+  { id: 'thumbTip', tipBone: 'thumb-tip', chain: ['thumb1', 'thumb2', 'thumb3'], focusJoint: 'thumb1' },
+  { id: 'indexTip', tipBone: 'index-finger-tip', chain: ['index1', 'index2', 'index3'], focusJoint: 'index1' },
+  { id: 'middleTip', tipBone: 'middle-finger-tip', chain: ['middle1', 'middle2', 'middle3'], focusJoint: 'middle1' },
+  { id: 'ringTip', tipBone: 'ring-finger-tip', chain: ['ring1', 'ring2', 'ring3'], focusJoint: 'ring1' },
+  { id: 'pinkyTip', tipBone: 'pinky-finger-tip', chain: ['pinky1', 'pinky2', 'pinky3'], focusJoint: 'pinky1' }
+];
+
+const JOINT_TO_IK_CHAIN = {
+  // Hand intermediate joints -> dragging them bends parent chain smoothly
+  thumb2: { chain: ['thumb1'], effectorJoint: 'thumb2' },
+  thumb3: { chain: ['thumb1', 'thumb2'], effectorJoint: 'thumb3' },
+  index2: { chain: ['index1'], effectorJoint: 'index2' },
+  index3: { chain: ['index1', 'index2'], effectorJoint: 'index3' },
+  middle2: { chain: ['middle1'], effectorJoint: 'middle2' },
+  middle3: { chain: ['middle1', 'middle2'], effectorJoint: 'middle3' },
+  ring2: { chain: ['ring1'], effectorJoint: 'ring2' },
+  ring3: { chain: ['ring1', 'ring2'], effectorJoint: 'ring3' },
+  pinky2: { chain: ['pinky1'], effectorJoint: 'pinky2' },
+  pinky3: { chain: ['pinky1', 'pinky2'], effectorJoint: 'pinky3' },
+  // Body limbs -> dragging hand/foot/elbow/knee solves arm/leg/spine IK
+  lWrist: { chain: ['lShoulder', 'lElbow'], effectorJoint: 'lWrist' },
+  rWrist: { chain: ['rShoulder', 'rElbow'], effectorJoint: 'rWrist' },
+  lAnkle: { chain: ['lHip', 'lKnee'], effectorJoint: 'lAnkle' },
+  rAnkle: { chain: ['rHip', 'rKnee'], effectorJoint: 'rAnkle' },
+  lElbow: { chain: ['lShoulder'], effectorJoint: 'lElbow' },
+  rElbow: { chain: ['rShoulder'], effectorJoint: 'rElbow' },
+  lKnee: { chain: ['lHip'], effectorJoint: 'lKnee' },
+  rKnee: { chain: ['rHip'], effectorJoint: 'rKnee' },
+  head: { chain: ['spine', 'chest', 'neck'], effectorJoint: 'head' }
+};
+
 const BODY_BONE_MAP = {
   pelvis: ['mixamorighips', 'hips'],
   spine: ['mixamorigspine', 'spine'],
@@ -724,6 +765,9 @@ export class PoseViewport3D {
     this.jointNodes = {};
     this.jointMarkers = {};
     this.jointMarkerMats = {};
+    this.ikHandleMeshes = [];
+    this.ikHandleMeta = new Map();
+    this.customBonesList = null;
     this.clayMaterials = [];
     this.pickableMeshes = [];
     this.lightGizmoGroup = null;
@@ -787,6 +831,10 @@ export class PoseViewport3D {
   }
 
   attachJointGizmo(jid) {
+    if (this.currentState?.controlMode === 'drag') {
+      this.detachJointGizmo();
+      return;
+    }
     const node = this.jointNodes[jid];
     if (!node) {
       this.detachJointGizmo();
@@ -819,6 +867,75 @@ export class PoseViewport3D {
     this.onJointRotated?.(jid, angles);
   }
 
+  clampBoneToDescriptor(jid, bone, descs) {
+    const desc = descs.find((d) => d.id === jid);
+    if (!desc) return;
+    const rest = bone.userData.restQuat || new THREE.Quaternion();
+    const deltaQuat = rest.clone().invert().multiply(bone.quaternion);
+    const euler = new THREE.Euler().setFromQuaternion(deltaQuat, 'XYZ');
+    const toDeg = 180 / Math.PI;
+    const toRad = Math.PI / 180;
+    const cx = Math.max(desc.x[0], Math.min(desc.x[1], euler.x * toDeg));
+    const cy = Math.max(desc.y[0], Math.min(desc.y[1], euler.y * toDeg));
+    const cz = Math.max(desc.z[0], Math.min(desc.z[1], euler.z * toDeg));
+    const clampedQuat = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(cx * toRad, cy * toRad, cz * toRad, 'XYZ')
+    );
+    bone.quaternion.copy(rest).multiply(clampedQuat);
+  }
+
+  solveCCDIK(chainJointIds, effectorNode, targetWorldPos, maxIterations = 8) {
+    if (!effectorNode || !this.currentState) return;
+    const activeChain = chainJointIds.filter((jid) => this.jointNodes[jid] && this.jointNodes[jid].parent);
+    if (!activeChain.length) return;
+
+    const tmpBonePos = new THREE.Vector3();
+    const tmpEffPos = new THREE.Vector3();
+    const vCurr = new THREE.Vector3();
+    const vTarg = new THREE.Vector3();
+    const qWorldDelta = new THREE.Quaternion();
+    const boneWorldQuat = new THREE.Quaternion();
+    const parentWorldQuat = new THREE.Quaternion();
+    const identityQuat = new THREE.Quaternion();
+    const descs = getJointDescriptors(this.currentState.modelKind, this.customBonesList);
+
+    for (let iter = 0; iter < maxIterations; iter++) {
+      for (let i = activeChain.length - 1; i >= 0; i--) {
+        const jid = activeChain[i];
+        const bone = this.jointNodes[jid];
+
+        bone.updateMatrixWorld(true);
+        bone.getWorldPosition(tmpBonePos);
+        effectorNode.getWorldPosition(tmpEffPos);
+
+        vCurr.subVectors(tmpEffPos, tmpBonePos);
+        vTarg.subVectors(targetWorldPos, tmpBonePos);
+        if (vCurr.lengthSq() < 1e-8 || vTarg.lengthSq() < 1e-8) continue;
+        vCurr.normalize();
+        vTarg.normalize();
+
+        const dot = Math.max(-1, Math.min(1, vCurr.dot(vTarg)));
+        if (dot > 0.9997) continue;
+
+        qWorldDelta.setFromUnitVectors(vCurr, vTarg);
+        // Smooth damping across iterations distributes finger curl evenly across all knuckles
+        qWorldDelta.slerp(identityQuat, 0.42);
+
+        bone.getWorldQuaternion(boneWorldQuat);
+        bone.parent.getWorldQuaternion(parentWorldQuat);
+        boneWorldQuat.premultiply(qWorldDelta);
+        bone.quaternion.copy(parentWorldQuat.invert().multiply(boneWorldQuat));
+
+        this.clampBoneToDescriptor(jid, bone, descs);
+        bone.updateMatrixWorld(true);
+      }
+    }
+
+    for (const jid of activeChain) {
+      this.syncBoneToState(jid);
+    }
+  }
+
   setupResizeObserver() {
     this.resizeObserver = new ResizeObserver((entries) => {
       if (this.disposed) return;
@@ -841,19 +958,31 @@ export class PoseViewport3D {
     let directDragJointId = null;
     let directStartAngles = null;
     let directMoved = false;
+    let activeIKDrag = null; // { chain, effectorNode, plane, focusJoint }
     const dom = this.renderer.domElement;
 
-    const getHitJoint = (clientX, clientY) => {
+    const pointerToNDC = (clientX, clientY) => {
       const rect = dom.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
+      return new THREE.Vector2(
         ((clientX - rect.left) / rect.width) * 2 - 1,
         -((clientY - rect.top) / rect.height) * 2 + 1
       );
-      this.raycaster.setFromCamera(ndc, this.camera);
+    };
+
+    const getHitTarget = (clientX, clientY) => {
+      this.raycaster.setFromCamera(pointerToNDC(clientX, clientY), this.camera);
+      // Prioritize gold IK fingertip handles when visible in Drag mode
+      const visibleIK = this.ikHandleMeshes.filter((m) => m.visible);
+      if (visibleIK.length) {
+        const ikHits = this.raycaster.intersectObjects(visibleIK, false);
+        if (ikHits.length) {
+          return { kind: 'ik', mesh: ikHits[0].object, meta: this.ikHandleMeta.get(ikHits[0].object) };
+        }
+      }
       const visibleDots = this.pickableMeshes.filter((m) => m.visible);
       const hits = this.raycaster.intersectObjects(visibleDots, false);
       if (hits.length && hits[0].object.userData.jointId) {
-        return hits[0].object.userData.jointId;
+        return { kind: 'joint', jointId: hits[0].object.userData.jointId };
       }
       return null;
     };
@@ -863,35 +992,106 @@ export class PoseViewport3D {
       downY = e.clientY;
       directDragJointId = null;
       directMoved = false;
+      activeIKDrag = null;
 
       // If user is already grabbing a TransformControls rotation ring, let TransformControls handle it
       if (this.jointGizmo.dragging || this.jointGizmo.axis) return;
 
-      const hitJid = getHitJoint(e.clientX, e.clientY);
-      if (hitJid) {
-        // User touched a joint point directly -> pause camera orbit & rotate this joint directly!
+      const hit = getHitTarget(e.clientX, e.clientY);
+      if (!hit) return;
+
+      const isDragMode = this.currentState?.controlMode === 'drag';
+
+      if (hit.kind === 'ik' && hit.meta) {
+        // Experimental Drag-IK mode: grab fingertip & pull finger smoothly in 3D camera plane!
+        this.controls.enabled = false;
+        const effWorld = new THREE.Vector3();
+        hit.meta.effectorNode.updateMatrixWorld(true);
+        hit.meta.effectorNode.getWorldPosition(effWorld);
+        const camDir = new THREE.Vector3();
+        this.camera.getWorldDirection(camDir);
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, effWorld);
+        activeIKDrag = {
+          chain: hit.meta.chain,
+          effectorNode: hit.meta.effectorNode,
+          plane,
+          focusJoint: hit.meta.focusJoint
+        };
+        this.selectedJointId = hit.meta.focusJoint;
+        this.updateJointMarkerHighlight(hit.meta.focusJoint);
+        this.onJointTapped?.(hit.meta.focusJoint);
+        return;
+      }
+
+      if (hit.kind === 'joint') {
+        const hitJid = hit.jointId;
+        this.selectedJointId = hitJid;
+        this.updateJointMarkerHighlight(hitJid);
+        this.onJointTapped?.(hitJid);
+
+        if (isDragMode) {
+          // In Drag mode: if joint has an IK parent chain (e.g. index2/3, lWrist, lAnkle), drag via IK!
+          const ikSpec = JOINT_TO_IK_CHAIN[hitJid];
+          const effNode = ikSpec ? this.jointNodes[ikSpec.effectorJoint] : null;
+          const hasChain = ikSpec && effNode && ikSpec.chain.some((id) => this.jointNodes[id]);
+          if (hasChain) {
+            this.controls.enabled = false;
+            const effWorld = new THREE.Vector3();
+            effNode.updateMatrixWorld(true);
+            effNode.getWorldPosition(effWorld);
+            const camDir = new THREE.Vector3();
+            this.camera.getWorldDirection(camDir);
+            const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, effWorld);
+            activeIKDrag = {
+              chain: ikSpec.chain,
+              effectorNode: effNode,
+              plane,
+              focusJoint: hitJid
+            };
+            return;
+          }
+        }
+
+        // Direct screen-space drag rotation (works for root joints in Drag mode, and all joints in Ring mode)
         directDragJointId = hitJid;
         this.controls.enabled = false;
         const curAng = this.currentState?.joints?.[hitJid] || { x: 0, y: 0, z: 0 };
         directStartAngles = { x: curAng.x || 0, y: curAng.y || 0, z: curAng.z || 0 };
-        this.selectedJointId = hitJid;
-        this.attachJointGizmo(hitJid);
-        this.updateJointMarkerHighlight(hitJid);
-        this.onJointTapped?.(hitJid);
+        if (!isDragMode) {
+          this.attachJointGizmo(hitJid);
+        }
       }
     });
 
     dom.addEventListener('pointermove', (e) => {
-      if (!directDragJointId || !this.currentState) return;
+      if (!this.currentState) return;
+
+      if (activeIKDrag) {
+        const target = new THREE.Vector3();
+        this.raycaster.setFromCamera(pointerToNDC(e.clientX, e.clientY), this.camera);
+        if (this.raycaster.ray.intersectPlane(activeIKDrag.plane, target)) {
+          this.solveCCDIK(activeIKDrag.chain, activeIKDrag.effectorNode, target, 8);
+        }
+        return;
+      }
+
+      if (!directDragJointId) return;
       const dx = e.clientX - downX;
       const dy = e.clientY - downY;
       if (Math.hypot(dx, dy) > 4) directMoved = true;
       if (!directMoved) return;
 
+      const descs = getJointDescriptors(this.currentState.modelKind, this.customBonesList);
+      const desc = descs.find((d) => d.id === directDragJointId);
+      const minX = desc ? desc.x[0] : -145;
+      const maxX = desc ? desc.x[1] : 145;
+      const minY = desc ? desc.y[0] : -180;
+      const maxY = desc ? desc.y[1] : 180;
+
       // Vertical drag bends joint X (flexion), horizontal drag twists/spreads Y
       const next = {
-        x: Math.max(-140, Math.min(140, Math.round(directStartAngles.x + dy * 0.75))),
-        y: Math.max(-180, Math.min(180, Math.round(directStartAngles.y + dx * 0.75))),
+        x: Math.max(minX, Math.min(maxX, Math.round(directStartAngles.x + dy * 0.95))),
+        y: Math.max(minY, Math.min(maxY, Math.round(directStartAngles.y + dx * 0.95))),
         z: directStartAngles.z
       };
       this.currentState.joints[directDragJointId] = next;
@@ -900,6 +1100,11 @@ export class PoseViewport3D {
     });
 
     const endDirect = (e) => {
+      if (activeIKDrag) {
+        activeIKDrag = null;
+        this.controls.enabled = true;
+        return;
+      }
       if (directDragJointId) {
         directDragJointId = null;
         this.controls.enabled = true;
@@ -908,8 +1113,8 @@ export class PoseViewport3D {
       if (this.jointGizmo.dragging) return;
       if (e && Math.hypot(e.clientX - downX, e.clientY - downY) <= 6) {
         // Quick tap on empty background -> hide rotation rings so camera view is unobstructed
-        const hitJid = getHitJoint(e.clientX, e.clientY);
-        if (!hitJid) {
+        const hit = getHitTarget(e.clientX, e.clientY);
+        if (!hit) {
           this.detachJointGizmo();
         }
       }
@@ -917,7 +1122,8 @@ export class PoseViewport3D {
 
     dom.addEventListener('pointerup', endDirect);
     dom.addEventListener('pointercancel', () => {
-      if (directDragJointId) {
+      if (activeIKDrag || directDragJointId) {
+        activeIKDrag = null;
         directDragJointId = null;
         this.controls.enabled = true;
       }
@@ -1038,6 +1244,9 @@ export class PoseViewport3D {
     this.jointNodes = {};
     this.jointMarkers = {};
     this.jointMarkerMats = {};
+    this.ikHandleMeshes = [];
+    this.ikHandleMeta = new Map();
+    this.customBonesList = null;
     this.clayMaterials = [];
     this.pickableMeshes = [];
   }
@@ -1092,28 +1301,43 @@ export class PoseViewport3D {
       wrapper.position.set(-normCenter.x, -normCenter.y, -normCenter.z);
     }
 
-    // Map real skeleton bones (preserving rest quaternion so rotations never twist!)
-    const allBones = [];
+    // Collect ALL real skeleton bones (from scene graph + SkinnedMesh skeletons)
+    const boneSet = new Set();
     sceneRoot.traverse((obj) => {
-      if (obj.isBone || obj.type === 'Bone') {
-        obj.userData.restQuat = obj.quaternion.clone();
-        allBones.push(obj);
+      if (obj.isBone || obj.type === 'Bone') boneSet.add(obj);
+      if (obj.isSkinnedMesh && obj.skeleton?.bones) {
+        for (const b of obj.skeleton.bones) boneSet.add(b);
       }
     });
-
+    const allBones = [...boneSet];
     const normalizeName = (n) => (n || '').toLowerCase().replace(/:/g, '').trim();
 
-    if (kind === 'head') {
-      const pivot = new THREE.Group();
-      pivot.add(wrapper);
-      pivot.userData.restQuat = pivot.quaternion.clone();
-      this.jointNodes.head = pivot;
-      this.rigContainer.add(pivot);
-      this.rigContainer.updateMatrixWorld(true);
-      this.attachJointMarker(pivot, 'head', 0.045);
-    } else if (kind === 'hand' || kind === 'handLeft') {
+    if (kind === 'hand' || kind === 'handLeft') {
+      // CRITICAL FIX: WebXR generic-hand GLB stores all 25 bones as flat siblings under root!
+      // Reparent them into true anatomical parent->child chains via attach() (preserving exact bind-pose world matrices)
+      // so rotating ANY joint naturally carries every child phalanx & fingertip with it!
       this.rigContainer.add(wrapper);
       this.rigContainer.updateMatrixWorld(true);
+
+      const findBone = (name) => allBones.find((b) => normalizeName(b.name) === name);
+      for (const chainNames of HAND_HIERARCHY_CHAINS) {
+        const present = chainNames.map(findBone).filter(Boolean);
+        for (let i = 0; i < present.length - 1; i++) {
+          const parentBone = present[i];
+          const childBone = present[i + 1];
+          if (childBone.parent !== parentBone) {
+            this.rigContainer.updateMatrixWorld(true);
+            parentBone.attach(childBone);
+          }
+        }
+      }
+      this.rigContainer.updateMatrixWorld(true);
+
+      // Save restQuat AFTER reparenting so every local delta rotation starts cleanly from bind pose!
+      for (const b of allBones) {
+        b.userData.restQuat = b.quaternion.clone();
+      }
+
       for (const [jid, aliases] of Object.entries(HAND_BONE_MAP)) {
         const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
         if (bone) {
@@ -1121,45 +1345,93 @@ export class PoseViewport3D {
           this.attachJointMarker(bone, jid, 0.036);
         }
       }
+
+      // Attach Gold Fingertip IK Drag Handles for Experimental Drag-to-Pose Mode
+      for (const cfg of HAND_IK_CONFIGS) {
+        let tipNode = findBone(cfg.tipBone);
+        if (!tipNode) {
+          const distal = this.jointNodes[cfg.chain[cfg.chain.length - 1]];
+          if (distal) {
+            tipNode = new THREE.Object3D();
+            tipNode.position.set(0, 0, -0.02);
+            distal.add(tipNode);
+          }
+        }
+        if (tipNode) {
+          this.rigContainer.updateMatrixWorld(true);
+          this.attachIKHandle(tipNode, cfg.chain, cfg.focusJoint, 0.044);
+        }
+      }
+
       // Fallback: if wrist bone wasn't matched, allow whole wrapper rotation
       if (!this.jointNodes.wrist) {
         wrapper.userData.restQuat = wrapper.quaternion.clone();
         this.jointNodes.wrist = wrapper;
       }
-    } else if (kind === 'fullBody') {
-      this.rigContainer.add(wrapper);
-      this.rigContainer.updateMatrixWorld(true);
-      for (const [jid, aliases] of Object.entries(BODY_BONE_MAP)) {
-        const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
-        if (bone) {
-          this.jointNodes[jid] = bone;
-          this.attachJointMarker(bone, jid, 0.048);
-        }
+    } else {
+      // Save restQuat for Head / FullBody / Custom models
+      for (const b of allBones) {
+        b.userData.restQuat = b.quaternion.clone();
       }
-    } else if (kind === 'custom') {
-      const pivot = new THREE.Group();
-      pivot.add(wrapper);
-      pivot.userData.restQuat = pivot.quaternion.clone();
-      this.rigContainer.add(pivot);
-      this.rigContainer.updateMatrixWorld(true);
 
-      const discovered = [{ id: 'root', name: '전체 회전', x: [-180, 180], y: [-180, 180], z: [-180, 180] }];
-      this.jointNodes.root = pivot;
+      if (kind === 'head') {
+        const pivot = new THREE.Group();
+        pivot.add(wrapper);
+        pivot.userData.restQuat = pivot.quaternion.clone();
+        this.jointNodes.head = pivot;
+        this.rigContainer.add(pivot);
+        this.rigContainer.updateMatrixWorld(true);
+        this.attachJointMarker(pivot, 'head', 0.045);
+      } else if (kind === 'fullBody') {
+        this.rigContainer.add(wrapper);
+        this.rigContainer.updateMatrixWorld(true);
+        for (const [jid, aliases] of Object.entries(BODY_BONE_MAP)) {
+          const bone = allBones.find((b) => aliases.includes(normalizeName(b.name)));
+          if (bone) {
+            this.jointNodes[jid] = bone;
+            this.attachJointMarker(bone, jid, 0.048);
+          }
+        }
+      } else if (kind === 'custom') {
+        const pivot = new THREE.Group();
+        pivot.add(wrapper);
+        pivot.userData.restQuat = pivot.quaternion.clone();
+        this.jointNodes.root = pivot;
+        this.rigContainer.add(pivot);
+        this.rigContainer.updateMatrixWorld(true);
 
-      allBones.slice(0, 24).forEach((bone, idx) => {
-        const jid = `bone_${idx}`;
-        this.jointNodes[jid] = bone;
-        this.attachJointMarker(bone, jid, 0.038);
-        discovered.push({
-          id: jid,
-          name: (bone.name || `관절 ${idx + 1}`).replace(/^mixamorig:?/i, '').slice(0, 14),
-          x: [-120, 120],
-          y: [-120, 120],
-          z: [-120, 120]
+        const discovered = [{ id: 'root', name: '전체 회전', x: [-180, 180], y: [-180, 180], z: [-180, 180] }];
+        allBones.slice(0, 24).forEach((bone, idx) => {
+          const jid = `bone_${idx}`;
+          this.jointNodes[jid] = bone;
+          this.attachJointMarker(bone, jid, 0.038);
+          discovered.push({
+            id: jid,
+            name: (bone.name || `관절 ${idx + 1}`).replace(/^mixamorig:?/i, '').slice(0, 14),
+            x: [-160, 160],
+            y: [-160, 160],
+            z: [-160, 160]
+          });
         });
-      });
-      this.onCustomBonesDiscovered?.(discovered);
+        this.customBonesList = discovered;
+        this.onCustomBonesDiscovered?.(discovered);
+      }
     }
+  }
+
+  attachIKHandle(targetNode, chain, focusJoint, targetWorldRadius) {
+    const worldScale = new THREE.Vector3(1, 1, 1);
+    targetNode.getWorldScale(worldScale);
+    const avgScale = Math.max(0.0005, (Math.abs(worldScale.x) + Math.abs(worldScale.y) + Math.abs(worldScale.z)) / 3);
+    const localRadius = targetWorldRadius / avgScale;
+
+    const mat = new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.92, depthTest: false });
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(localRadius, 14, 14), mat);
+    dot.renderOrder = 12;
+    dot.visible = false;
+    targetNode.add(dot);
+    this.ikHandleMeshes.push(dot);
+    this.ikHandleMeta.set(dot, { effectorNode: targetNode, chain, focusJoint });
   }
 
   attachJointMarker(bone, jid, targetWorldRadius) {
@@ -1201,17 +1473,23 @@ export class PoseViewport3D {
       this.applySingleJointRotation(jid, a);
     }
 
-    // 2. Wireframe & Joint Dots visibility
+    // 2. Wireframe, Joint Dots & Experimental Drag-IK Handle visibility
     const wire = Boolean(state.showWireframe);
     for (const mat of this.clayMaterials) {
       mat.wireframe = wire;
     }
     const showDots = state.showJointDots !== false;
+    const isDragMode = state.controlMode === 'drag';
+
     for (const dot of Object.values(this.jointMarkers)) {
       dot.visible = showDots;
     }
+    for (const ikDot of this.ikHandleMeshes) {
+      ikDot.visible = showDots && isDragMode;
+    }
     this.updateJointMarkerHighlight(selectedJointId);
-    if (!showDots && this.gizmoAttachedJointId) {
+
+    if ((!showDots || isDragMode) && this.gizmoAttachedJointId) {
       this.detachJointGizmo();
     }
 
@@ -1266,20 +1544,24 @@ export class PoseViewport3D {
   }
 
   snapshot() {
-    // Hide joint dots, rotation rings, and light gizmo? Keep light gizmo if user wanted it, hide joint dots & rotation gizmo for clean art reference capture
     const prevDots = {};
     for (const [jid, dot] of Object.entries(this.jointMarkers)) {
       prevDots[jid] = dot.visible;
       dot.visible = false;
     }
+    const prevIK = this.ikHandleMeshes.map((m) => m.visible);
+    for (const m of this.ikHandleMeshes) m.visible = false;
     const prevGizmoVis = this.jointGizmoNode.visible;
     this.jointGizmoNode.visible = false;
+
     this.renderer.render(this.scene, this.camera);
     const dom = this.renderer.domElement;
     const dataUrl = dom.toDataURL('image/png');
+
     for (const [jid, dot] of Object.entries(this.jointMarkers)) {
       dot.visible = prevDots[jid];
     }
+    this.ikHandleMeshes.forEach((m, idx) => { m.visible = prevIK[idx]; });
     this.jointGizmoNode.visible = prevGizmoVis;
     return {
       dataUrl,

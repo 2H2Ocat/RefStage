@@ -1587,11 +1587,18 @@ function renderPoseSheet() {
   if (typeof ps.showJointDots !== 'boolean') ps.showJointDots = true;
   if (typeof ps.showWireframe !== 'boolean') ps.showWireframe = false;
   if (!ps.bgMode) ps.bgMode = 'black';
+  if (!ps.controlMode) ps.controlMode = 'ring';
 
   const descs = getJointDescriptors(ps.modelKind, state.customPoseBones);
   if (!descs.some((d) => d.id === state.selectedJointId)) {
     state.selectedJointId = descs[0].id;
   }
+
+  const getPoseHint = () => (
+    ps.controlMode === 'drag'
+      ? '노란 손끝·관절점을 원하는 방향으로 드래그 · 배경: 시점'
+      : '관절점 탭: 3축 링 회전 · 배경 드래그: 시점'
+  );
 
   body.innerHTML = `
     <div class="panel-stack">
@@ -1611,10 +1618,12 @@ function renderPoseSheet() {
       <div id="pose-viewport" class="viewport-3d ${state.expanded3D ? 'expanded' : ''}">
         <div class="viewport-3d-toolbar">
           <div class="vp-tool-group">
-            <button id="pose-dots-tog" class="vp-btn ${ps.showJointDots ? 'active' : ''}">관절점</button>
-            <button id="pose-wire-tog" class="vp-btn ${ps.showWireframe ? 'active' : ''}">와이어</button>
+            <button class="vp-btn ${ps.controlMode === 'ring' ? 'active' : ''}" data-pose-cm="ring">링조작</button>
+            <button class="vp-btn ${ps.controlMode === 'drag' ? 'active' : ''}" data-pose-cm="drag">드래그(시범)</button>
           </div>
           <div class="vp-tool-group">
+            <button id="pose-dots-tog" class="vp-btn ${ps.showJointDots ? 'active' : ''}">점</button>
+            <button id="pose-wire-tog" class="vp-btn ${ps.showWireframe ? 'active' : ''}">와이어</button>
             <button id="pose-light-gizmo" class="vp-btn ${ps.showLightGizmo ? 'active' : ''}">광원</button>
             <button id="pose-expand-btn" class="vp-btn ${state.expanded3D ? 'active' : ''}">${state.expanded3D ? '기본크기' : '크게보기'}</button>
           </div>
@@ -1626,7 +1635,7 @@ function renderPoseSheet() {
             <button class="vp-btn ${ps.bgMode === 'white' ? 'active' : ''}" data-pose-bg="white">흰색</button>
             <button class="vp-btn ${ps.bgMode === 'transparent' ? 'active' : ''}" data-pose-bg="transparent">투명</button>
           </div>
-          <span class="viewport-3d-hint">관절점 드래그: 관절 · 배경 드래그: 시점</span>
+          <span id="pose-vp-hint" class="viewport-3d-hint">${getPoseHint()}</span>
         </div>
       </div>
       <div id="pose-snap-bar" class="snap-drag-bar hidden"></div>
@@ -1649,12 +1658,7 @@ function renderPoseSheet() {
       renderPoseControls();
     },
     onJointRotated: (jointId, angles) => {
-      if (jointId !== state.selectedJointId) {
-        state.selectedJointId = jointId;
-        state.poseLightMode = false;
-        renderPoseControls();
-        return;
-      }
+      if (jointId !== state.selectedJointId) return;
       syncSliderDisplay(body, 'j-x', angles.x, '°');
       syncSliderDisplay(body, 'j-y', angles.y, '°');
       syncSliderDisplay(body, 'j-z', angles.z, '°');
@@ -1676,6 +1680,19 @@ function renderPoseSheet() {
     }
   });
   activeViewport3D.sync(ps, state.selectedJointId);
+
+  body.querySelectorAll('[data-pose-cm]').forEach((btn) => {
+    btn.onclick = () => {
+      ps.controlMode = btn.dataset.poseCm;
+      if (ps.controlMode === 'drag') ps.showJointDots = true;
+      body.querySelectorAll('[data-pose-cm]').forEach((x) => x.classList.toggle('active', x === btn));
+      body.querySelector('#pose-dots-tog').classList.toggle('active', ps.showJointDots);
+      const hintEl = body.querySelector('#pose-vp-hint');
+      if (hintEl) hintEl.textContent = getPoseHint();
+      activeViewport3D.sync(ps, state.selectedJointId);
+      showToast(ps.controlMode === 'drag' ? '드래그 포즈(시범): 노란 손끝을 끌어 손가락을 움직여 보세요' : '기존 링 조작 모드로 전환됨');
+    };
+  });
 
   body.querySelector('#pose-dots-tog').onclick = (e) => {
     ps.showJointDots = !ps.showJointDots;
@@ -1731,12 +1748,14 @@ function renderPoseSheet() {
       const keepDots = ps.showJointDots;
       const keepWire = ps.showWireframe;
       const keepBg = ps.bgMode;
+      const keepCm = ps.controlMode;
       state.customPoseBones = null;
       state.poseState = createDefaultPoseState(b.dataset.mk);
       state.poseState.showLightGizmo = keepGizmo;
       state.poseState.showJointDots = keepDots;
       state.poseState.showWireframe = keepWire;
       state.poseState.bgMode = keepBg;
+      state.poseState.controlMode = keepCm;
       state.selectedJointId = getJointDescriptors(b.dataset.mk)[0].id;
       renderPoseSheet();
     };
@@ -1902,40 +1921,40 @@ function applyNextPosePreset() {
       {
         label: '자연스럽게 쥔 손',
         j: {
-          index1: { x: 35, y: 0, z: 0 }, index2: { x: 45, y: 0, z: 0 }, index3: { x: 30, y: 0, z: 0 },
-          middle1: { x: 42, y: 0, z: 0 }, middle2: { x: 52, y: 0, z: 0 }, middle3: { x: 35, y: 0, z: 0 },
-          ring1: { x: 50, y: 0, z: 0 }, ring2: { x: 58, y: 0, z: 0 }, ring3: { x: 40, y: 0, z: 0 },
-          pinky1: { x: 58, y: 0, z: 0 }, pinky2: { x: 64, y: 0, z: 0 }, pinky3: { x: 42, y: 0, z: 0 },
-          thumb1: { x: 25, y: 25 * s, z: -12 * s }, thumb2: { x: 28, y: 0, z: 0 }
+          index1: { x: -35, y: 0, z: 0 }, index2: { x: -45, y: 0, z: 0 }, index3: { x: -30, y: 0, z: 0 },
+          middle1: { x: -42, y: 0, z: 0 }, middle2: { x: -52, y: 0, z: 0 }, middle3: { x: -35, y: 0, z: 0 },
+          ring1: { x: -50, y: 0, z: 0 }, ring2: { x: -58, y: 0, z: 0 }, ring3: { x: -40, y: 0, z: 0 },
+          pinky1: { x: -58, y: 0, z: 0 }, pinky2: { x: -64, y: 0, z: 0 }, pinky3: { x: -42, y: 0, z: 0 },
+          thumb1: { x: -25, y: 25 * s, z: -12 * s }, thumb2: { x: -28, y: 0, z: 0 }
         }
       },
       {
         label: '주먹 쥐기',
         j: {
-          index1: { x: 80, y: 0, z: 0 }, index2: { x: 95, y: 0, z: 0 }, index3: { x: 65, y: 0, z: 0 },
-          middle1: { x: 82, y: 0, z: 0 }, middle2: { x: 95, y: 0, z: 0 }, middle3: { x: 65, y: 0, z: 0 },
-          ring1: { x: 82, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 65, y: 0, z: 0 },
-          pinky1: { x: 82, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 65, y: 0, z: 0 },
-          thumb1: { x: 42, y: 38 * s, z: -20 * s }, thumb2: { x: 55, y: 0, z: 0 }
+          index1: { x: -85, y: 0, z: 0 }, index2: { x: -100, y: 0, z: 0 }, index3: { x: -70, y: 0, z: 0 },
+          middle1: { x: -88, y: 0, z: 0 }, middle2: { x: -102, y: 0, z: 0 }, middle3: { x: -70, y: 0, z: 0 },
+          ring1: { x: -88, y: 0, z: 0 }, ring2: { x: -102, y: 0, z: 0 }, ring3: { x: -70, y: 0, z: 0 },
+          pinky1: { x: -88, y: 0, z: 0 }, pinky2: { x: -102, y: 0, z: 0 }, pinky3: { x: -70, y: 0, z: 0 },
+          thumb1: { x: -42, y: 38 * s, z: -20 * s }, thumb2: { x: -55, y: 0, z: 0 }
         }
       },
       {
         label: '검지 가리키기',
         j: {
-          middle1: { x: 80, y: 0, z: 0 }, middle2: { x: 95, y: 0, z: 0 }, middle3: { x: 60, y: 0, z: 0 },
-          ring1: { x: 80, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 60, y: 0, z: 0 },
-          pinky1: { x: 80, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 60, y: 0, z: 0 },
-          thumb1: { x: 35, y: 30 * s, z: -15 * s }, thumb2: { x: 40, y: 0, z: 0 }
+          middle1: { x: -85, y: 0, z: 0 }, middle2: { x: -100, y: 0, z: 0 }, middle3: { x: -65, y: 0, z: 0 },
+          ring1: { x: -85, y: 0, z: 0 }, ring2: { x: -100, y: 0, z: 0 }, ring3: { x: -65, y: 0, z: 0 },
+          pinky1: { x: -85, y: 0, z: 0 }, pinky2: { x: -100, y: 0, z: 0 }, pinky3: { x: -65, y: 0, z: 0 },
+          thumb1: { x: -35, y: 30 * s, z: -15 * s }, thumb2: { x: -45, y: 0, z: 0 }
         }
       },
       {
         label: '브이 (V) 포즈',
         j: {
-          index1: { x: 0, y: 0, z: -14 * s },
-          middle1: { x: 0, y: 0, z: 14 * s },
-          ring1: { x: 82, y: 0, z: 0 }, ring2: { x: 95, y: 0, z: 0 }, ring3: { x: 60, y: 0, z: 0 },
-          pinky1: { x: 82, y: 0, z: 0 }, pinky2: { x: 95, y: 0, z: 0 }, pinky3: { x: 60, y: 0, z: 0 },
-          thumb1: { x: 38, y: 34 * s, z: -15 * s }, thumb2: { x: 45, y: 0, z: 0 }
+          index1: { x: 0, y: 14 * s, z: 0 },
+          middle1: { x: 0, y: -14 * s, z: 0 },
+          ring1: { x: -88, y: 0, z: 0 }, ring2: { x: -100, y: 0, z: 0 }, ring3: { x: -65, y: 0, z: 0 },
+          pinky1: { x: -88, y: 0, z: 0 }, pinky2: { x: -100, y: 0, z: 0 }, pinky3: { x: -65, y: 0, z: 0 },
+          thumb1: { x: -38, y: 34 * s, z: -15 * s }, thumb2: { x: -45, y: 0, z: 0 }
         }
       }
     ];
